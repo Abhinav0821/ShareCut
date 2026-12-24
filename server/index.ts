@@ -27,6 +27,12 @@ const app = createApp(agents, {
 })
 app.use('/assets/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable') })
 app.use('/ocr/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cache-Control', 'public, max-age=604800') })
+// The page itself must be rechecked on every visit, or browsers keep showing an old version after a deploy.
+// Its scripts and styles have content-hashed names, so they can still be cached for a year.
+app.use('*', async (c, next) => {
+  await next()
+  if (c.res.headers.get('content-type')?.includes('text/html')) c.header('Cache-Control', 'no-cache')
+})
 app.use('*', serveStatic({ root: './dist' }))
 
 serve({ fetch: app.fetch, port: number(env.PORT, 8787) }, ({ port }) =>
