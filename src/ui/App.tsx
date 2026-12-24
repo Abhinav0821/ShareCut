@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { Audience } from '../../shared/types.ts'
+import type { Audience, Finding } from '../../shared/types.ts'
 import { CLAIMS } from '../lib/claims.ts'
 import { KIND_LABEL, toDraft } from '../lib/model.ts'
-import { toBlob } from '../lib/render.ts'
+import { stackPictures, toBlob } from '../lib/render.ts'
 import { Recipient, Stranger, type Mood } from './Faces.tsx'
 import { DocumentEditor } from './DocumentEditor.tsx'
 import { Landing } from './Landing.tsx'
 import { Sheet } from './Sheet.tsx'
+import { TogetherReview } from './TogetherReview.tsx'
+import { acrossImages, sourceOf } from '../lib/together.ts'
 import { OWN_WORDS, useShareCut } from './useShareCut.ts'
 
 const FOR: Record<Audience, string> = { support: 'official support', friends: 'my friends', work: 'someone at work', public: 'everyone online' }
@@ -20,6 +22,8 @@ export function App() {
   const [view, setView] = useState<number>() // undefined: live; -1: original; n: round n
   const [note, setNote] = useState('')
   const [dropping, setDropping] = useState(false)
+  const secondFile = useRef<HTMLInputElement>(null)
+  const [link, setLink] = useState<Finding>()
   const consent = useRef<HTMLDialogElement>(null)
   const explanation = useRef<HTMLDialogElement>(null)
   const [why, setWhy] = useState<string>()
@@ -29,28 +33,36 @@ export function App() {
   const approved = toDraft(s.edit.regions, s.covered, s.audience, s.claim, s.edit.evidence)
 
   useEffect(() => {
+    const receive = (files: File[]) => {
+      if (document.querySelector('dialog[open]') || s.reading || s.asking || !files.length) return
+      if (shot?.second) { s.setError('Remove the second screenshot or start a new review first.'); return }
+      if (files.length > 1 && shot) { s.setError('Add one screenshot at a time or start a new review.'); return }
+      if (files.length > 1) s.openPair(files)
+      else if (shot && !shot.second && !shot.document) void s.addSecond(files[0]!)
+      else openFile(files[0]!, !!shot?.document)
+    }
     const paste = (e: ClipboardEvent) => {
       if (document.querySelector("dialog[open]")) return
-      const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith('image/'))
-      if (f) { e.preventDefault(); openFile(f, !!shot?.document) }
+      const files = [...(e.clipboardData?.files ?? [])].filter((x) => x.type.startsWith('image/'))
+      if (files.length) { e.preventDefault(); receive(files) }
     }
     const over = (e: DragEvent) => { e.preventDefault(); setDropping(true) }
     const leave = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false) }
-    const drop = (e: DragEvent) => { e.preventDefault(); setDropping(false); const f = e.dataTransfer?.files[0]; if (f) openFile(f, !!shot?.document) }
+    const drop = (e: DragEvent) => { e.preventDefault(); setDropping(false); receive([...(e.dataTransfer?.files ?? [])]) }
     addEventListener('paste', paste); addEventListener('dragover', over); addEventListener('dragleave', leave); addEventListener('drop', drop)
     return () => { removeEventListener('paste', paste); removeEventListener('dragover', over); removeEventListener('dragleave', leave); removeEventListener('drop', drop) }
-  }, [openFile, shot])
+  }, [openFile, shot, s.reading, s.asking, s.addSecond, s.openPair, s.setError])
   useEffect(() => { setDrawing(false); setSelecting(false); setTools(false); setNote(''); setView(undefined); setFocus(undefined) }, [shot, s.claim, s.audience, s.useGemini])
-  useEffect(() => { setNote(''); setFocus(undefined); setPreview(undefined); setWhy(undefined) }, [s.edit])
+  useEffect(() => { setNote(''); setFocus(undefined); setPreview(undefined); setWhy(undefined); setLink(undefined) }, [s.edit])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setDrawing(false); setSelecting(false); setTools(false) }
-      if (s.asking || document.querySelector('dialog[open]')) return
+      if (s.asking || s.reading || document.querySelector('dialog[open]')) return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'z' && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); s.stepBack() }
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [s.stepBack, s.asking])
+  }, [s.stepBack, s.asking, s.reading])
 
   const round = view !== undefined && view >= 0 ? s.rounds[view] : undefined
   const shown = round ?? s.answers
@@ -64,12 +76,13 @@ export function App() {
   const header = (
     <header>
       <button className="logo" onClick={s.close} aria-label="ShareCut, start over"><span aria-hidden="true">ShareCut</span><span aria-hidden="true">ShareCut</span></button>
+      {shot?.second && <strong className="pair-title">Together</strong>}
       {shot && <button className="quiet" onClick={s.close}>{shot.document ? "New image" : "New screenshot"}</button>}
     </header>
   )
   const veil = dropping && <div className="veil" aria-hidden="true"><p>Drop it here</p></div>
 
-  if (!shot) return <>{header}<Landing onFile={openFile} onSample={s.openSample} busy={s.reading} progress={s.progress} error={s.error} />{veil}</>
+  if (!shot) return <>{header}<Landing onPair={s.openPair} onFile={openFile} onSample={s.openSample} busy={s.reading} progress={s.progress} error={s.error} />{veil}</>
 
   if (shot.document) return <>{header}<DocumentEditor shot={shot} />{veil}</>
 
@@ -78,14 +91,16 @@ export function App() {
   const sMood: Mood = s.asking && !findings.length ? 'busy' : !shown ? 'idle' : findings.length ? 'good' : 'bad'
   const exposure = shown ? Math.min(1, findings.length / 5) : 0.5
 
-  const review = s.answers?.findings[0]
+  const links = s.answers?.findings.filter((f) => acrossImages(f, s.edit.regions)) ?? []
+  const review = links[0] ?? s.answers?.findings[0]
   const visibleRisk = review && byId.get(review.clues[0]!)
   const selectedRows = new Set(s.edit.regions.filter((r) => s.edit.evidence.has(r.id)).map((r) => r.row))
   const selectedConflict = s.edit.regions.find((r) => selectedRows.has(r.row) && !s.covered.has(r.id) &&
     ['link', 'secret', 'phone', 'address', 'email', 'account', 'card', 'name', 'username', 'ip', 'tracking', 'order'].includes(r.kind))
   const check = s.check === 'failed' ? undefined : s.check
   const checked = check && !check.leaked.length && !check.lost.length && s.answers?.verdict.satisfied
-  const picture = () => s.output!
+  const picture = () => shot.second ? stackPictures(s.pages[0]!.output, s.pages[1]!.output) : s.pages[0]!.output
+  const filename = shot.second ? 'sharecut-together.png' : 'sharecut.png'
   const copy = async () => {
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': toBlob(picture()) })])
@@ -94,12 +109,12 @@ export function App() {
   }
   const save = async () => {
     const url = URL.createObjectURL(await toBlob(picture()))
-    Object.assign(document.createElement('a'), { href: url, download: 'sharecut.png' }).click()
+    Object.assign(document.createElement('a'), { href: url, download: filename }).click()
     setTimeout(() => URL.revokeObjectURL(url), 5000)
-    setNote('Saved as sharecut.png.')
+    setNote('Saved as ' + filename + '.')
   }
   const share = async () => {
-    const files = [new File([await toBlob(picture())], 'sharecut.png', { type: 'image/png' })]
+    const files = [new File([await toBlob(picture())], filename, { type: 'image/png' })]
     try { await navigator.share({ files }) } catch (e) { if ((e as Error).name !== 'AbortError') setNote('Sharing didn’t work here. Use Save instead.') }
   }
   const canShare = typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File([], 'x.png', { type: 'image/png' })] })
@@ -108,6 +123,7 @@ export function App() {
     const issue = s.check === 'failed' ? 'The read-back failed.' : check?.leaked.length ? 'A covered value may still be visible.' :
       check?.lost.length ? 'Some evidence could not be read back.' : !s.answers ? 'The reviewers have not checked this copy.' :
       !check ? 'The read-back is still in progress.' : !s.answers.verdict.satisfied ? 'The Recipient could not confirm your point.' : ''
+    if (s.reading || s.asking) return
     if (s.edit.keepOnly && !s.edit.evidence.size) {
       setNote('Select at least one line before exporting.')
       return
@@ -119,7 +135,7 @@ export function App() {
       return
     }
     if (issue || review || selectedConflict) {
-      const message = [issue, review?.claim, selectedConflict && 'Your selection includes private information.'].filter(Boolean).join(' ')
+      const message = [issue, ...(s.answers?.findings.map((f) => f.claim) ?? []), selectedConflict && 'Your selection includes private information.'].filter(Boolean).join(' ')
       if (!window.confirm(message + ' Export this copy anyway?')) return
     }
     void action().catch(() => setNote('Could not export this image. Try again.'))
@@ -134,25 +150,25 @@ export function App() {
     move, clues: r.findings.find((f) => f.claim === move.why)?.clues ?? [],
   }))).at(-1)
   const whyRegion = why ? byId.get(why) : undefined
-  const checkLine = s.asking ? 'Checking your copy…' : !s.answers ? (s.useGemini ? 'Review the visible words and ask Gemini.' : 'Choose what to show.') :
+  const checkLine = s.reading ? 'Reading the second screenshot…' : s.asking ? 'Checking your copy…' : !s.answers ? (s.useGemini ? 'Review the visible words and ask Gemini.' : 'Choose what to show.') :
     s.check === 'failed' ? 'Read-back failed. Review the copy before sharing.' :
     !check ? 'Reading your copy back…' :
     check.leaked.length ? 'A covered value may still be visible elsewhere.' :
     check.lost.length ? 'Some evidence could not be read back.' :
-    checked ? 'Read back: the evidence matches.' : 'This copy may not prove your point yet.'
+    checked ? (shot.second ? 'Both screenshots checked. The evidence matches.' : 'Read back: the evidence matches.') : 'This copy may not prove your point yet.'
 
   return (
     <>
       {header}
-      <main className="work" style={{ '--exposure': exposure } as CSSProperties}>
+      <main className={shot.second ? "work paired" : "work"} style={{ '--exposure': exposure } as CSSProperties}>
         <div className="night" aria-hidden="true" />
 
         <section className="brief" aria-label="Who it is for">
           <p className="sentence">
-            <label>This is for <select id="audience" value={s.audience} onChange={(e) => s.setAudience(e.target.value as Audience)}>
+            <label>This is for <select id="audience" disabled={s.reading} value={s.audience} onChange={(e) => s.setAudience(e.target.value as Audience)}>
               {Object.entries(FOR).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select></label>{' '}
-            <label>to show <select id="claim" value={s.claimId} onChange={(e) => s.setClaimId(e.target.value)}>
+            <label>to show <select id="claim" disabled={s.reading} value={s.claimId} onChange={(e) => s.setClaimId(e.target.value)}>
               {CLAIMS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               <option value={OWN_WORDS}>something else</option>
             </select></label>
@@ -168,10 +184,10 @@ export function App() {
           <div className="bubble" aria-live="polite">
             <h2>Recipient</h2>
             <p>{s.asking && !verdict ? 'Reading what’s left…' : verdict?.say ?? (view === -1 ? 'This is your original.' : !s.claim ? 'Tell me what it should show.' : 'Ready when you are.')}</p>
-            {selectedConflict && !s.asking && <div className="asks"><button onClick={() => s.hidePrivate(selectedConflict.id)}>
+            {selectedConflict && !s.asking && !s.reading && <div className="asks"><button onClick={() => s.hidePrivate(selectedConflict.id)}>
               Hide {KIND_LABEL[selectedConflict.kind].toLowerCase()}<small>Your selection includes private information.</small>
             </button></div>}
-            {verdict && !verdict.satisfied && view === undefined && !s.asking && verdict.needs.length > 0 && (
+            {verdict && !verdict.satisfied && view === undefined && !s.asking && !s.reading && verdict.needs.length > 0 && (
               <div className="asks">
                 {verdict.needs.slice(0, 4).map((n) => byId.has(n.id) && (
                   <button key={n.id} onClick={() => showCover(n.id)}>Review {KIND_LABEL[byId.get(n.id)!.kind].toLowerCase()}<small>{n.why}</small></button>
@@ -181,7 +197,21 @@ export function App() {
           </div>
         </section>
 
-        <section className="middle" aria-label="Your screenshot">
+        <section className="middle" aria-label={shot.second ? 'Both screenshots' : 'Your screenshot'}>
+          <div className="pair-controls">
+            {shot.second ? <button disabled={s.asking || s.reading} onClick={s.removeSecond}>Remove second screenshot</button> :
+              <button disabled={s.asking || s.reading} onClick={() => secondFile.current?.click()}>
+                {s.reading ? 'Reading second screenshot…' : '+ Add another screenshot'}
+              </button>}
+            <input ref={secondFile} type="file" accept="image/*" hidden aria-label="Add a second screenshot"
+              onChange={(e) => { const file = e.target.files?.[0]; if (file) void s.addSecond(file); e.target.value = '' }} />
+          </div>
+          {links.length > 0 && !s.asking && !s.reading && !selecting && view === undefined && <div className="link-alert">
+            <strong>Connected clues</strong>
+            {links.map((finding, index) => <button key={index} onClick={() => setLink(finding)}>
+              {finding.claim} <b>Review link</b>
+            </button>)}
+          </div>}
           {s.rounds.length > 0 && (
             <nav className="tabs" aria-label="Steps">
               <button aria-pressed={view === -1} onClick={() => { setSelecting(false); setView(-1) }}>Original</button>
@@ -192,16 +222,25 @@ export function App() {
             </nav>
           )}
           <div className="selection-tools">
-            <button aria-pressed={selecting} disabled={s.asking} onClick={() => {
+            <button aria-pressed={selecting} disabled={s.asking || s.reading} onClick={() => {
               setView(undefined); setDrawing(false); setSelecting(!selecting)
             }}>{selecting ? "Done selecting" : "Keep this visible"}</button>
-            {(s.edit.keepOnly || s.edited) && <button disabled={s.asking} onClick={() => {
+            {(s.edit.keepOnly || s.edited) && <button disabled={s.asking || s.reading} onClick={() => {
               setSelecting(false); setView(undefined)
               s.resetSelection()
             }}>Reset selection</button>}
           </div>
-          <Sheet keepOnly={!!s.edit.keepOnly && !selecting && view === undefined} selecting={selecting && view === undefined} image={s.edit.keepOnly && !selecting && view === undefined ? picture() : shot.image} regions={s.edit.regions} hidden={hidden} proof={proof} clues={clues}
-            drawing={drawing && view === undefined} readOnly={view !== undefined || s.asking} onToggle={(id) => selecting ? s.selectEvidence(id) : s.covered.has(id) ? showCover(id) : s.toggle(id)} onDraw={(b) => { s.drawCover(b); setDrawing(false) }} />
+          <div className={shot.second ? 'pair-pages' : 'single-page'}>
+            {s.pages.map((page, index) => <div key={index} className="page">
+              {shot.second && <h3>Screenshot {index + 1}</h3>}
+              <Sheet keepOnly={!!s.edit.keepOnly && !selecting && view === undefined} selecting={selecting && view === undefined}
+                image={s.edit.keepOnly && !selecting && view === undefined ? page.output : page.image}
+                regions={page.regions} hidden={hidden} proof={proof} clues={clues}
+                drawing={drawing && view === undefined} readOnly={view !== undefined || s.asking || s.reading}
+                onToggle={(id) => selecting ? s.selectEvidence(id) : s.covered.has(id) ? showCover(id) : s.toggle(id)}
+                onDraw={(box) => { s.drawCover(box, index === 0 ? 1 : 2); setDrawing(false) }} />
+            </div>)}
+          </div>
           <p className="caption">{selecting ? 'Select lines on the original. Only your selection goes into the copy.' : drawing ? 'Drag across anything you want to cover.' : view !== undefined ? 'You’re looking at an earlier step.' : 'Tap words to cover them. Tap a cover to see why.'}</p>
         </section>
 
@@ -214,12 +253,12 @@ export function App() {
             {shown && view !== -1 && !findings.length && <><p>I found no more clues.</p><p className="aside">Review the copy before you share it.</p></>}
             {findings.length > 0 && (
               <>
-                <p>{view === undefined && !s.asking && !s.edited ? 'I still have this, but your proof depends on it:' : 'Here’s what I can tell:'}</p>
+                <p>{view === undefined && !s.asking && !s.edited ? 'These details are still visible:' : 'Here’s what I can tell:'}</p>
                 <ul onMouseLeave={() => setFocus(undefined)}>
                   {findings.slice(0, 6).map((f, i) => (
-                    <li key={i}><button aria-pressed={focus === i} onMouseEnter={() => setFocus(i)} onFocus={() => setFocus(i)} onBlur={() => setFocus(undefined)} onClick={() => setFocus(i)}>{f.claim}</button>
-                      {view === undefined && !s.asking && (
-                        <button className="cut" onClick={() => s.toggle(f.clues[0]!)}>Cover it</button>
+                    <li key={i}><button aria-pressed={focus === i} onMouseEnter={() => setFocus(i)} onFocus={() => setFocus(i)} onBlur={() => setFocus(undefined)} onClick={() => acrossImages(f, s.edit.regions) && view === undefined ? setLink(f) : setFocus(i)}>{f.claim}</button>
+                      {view === undefined && !s.asking && !s.reading && (
+                        <button className="cut" onClick={() => acrossImages(f, s.edit.regions) ? setLink(f) : s.toggle(f.clues[0]!)}>{acrossImages(f, s.edit.regions) ? "Review" : "Cover it"}</button>
                       )}</li>
                   ))}
                 </ul>
@@ -234,17 +273,18 @@ export function App() {
           )}
           <fieldset className="engine">
             <legend>Who’s checking</legend>
-            <label><input type="radio" name="engine" checked={!s.useGemini} onChange={() => s.setUseGemini(false)} /><span>Rules on this device</span></label>
-            <label><input type="radio" name="engine" checked={s.useGemini} disabled={!s.gemini} onChange={() => s.setUseGemini(true)} /><span>Gemini</span></label>
+            <label><input type="radio" disabled={s.reading || s.asking} name="engine" checked={!s.useGemini} onChange={() => s.setUseGemini(false)} /><span>Rules on this device</span></label>
+            <label><input type="radio" name="engine" checked={s.useGemini} disabled={!s.gemini || s.reading || s.asking} onChange={() => s.setUseGemini(true)} /><span>Gemini</span></label>
             <p>{s.useGemini ? 'Sharper guesses. Gemini gets the words you leave visible, never the picture.' : s.gemini ? 'Nothing leaves this device. Gemini can spot subtler clues.' : 'Nothing leaves this device. Gemini isn’t set up on this server.'}</p>
-            {s.useGemini && <button className="ask" disabled={s.asking || !s.claim} onClick={() => consent.current?.showModal()}>{s.asking ? 'Checking…' : s.answers ? 'Ask again' : 'Ask Gemini'}</button>}
+            {s.useGemini && <button className="ask" disabled={s.reading || s.asking || !s.claim} onClick={() => consent.current?.showModal()}>{s.asking ? 'Checking…' : s.answers ? 'Ask again' : 'Ask Gemini'}</button>}
           </fieldset>
         </section>
 
         <footer className="bar">
           <div className="status">
             <p role="status" className={s.error || s.check === 'failed' || check?.leaked.length || check?.lost.length ? 'warn' : ''}>{s.error || note || checkLine}</p>
-            {(visibleRisk || selectedConflict) && !s.asking && <button className="risk" onClick={() => {
+            {links.length > 0 && !s.asking && !s.reading && <button className="risk" onClick={() => setLink(links[0])}>Connected clues · Review</button>}
+            {!links.length && (visibleRisk || selectedConflict) && !s.asking && <button className="risk" onClick={() => {
               setView(undefined)
               document.querySelector(selectedConflict ? '.recipient' : '.stranger')?.scrollIntoView({ block: 'start' })
             }}>{KIND_LABEL[(selectedConflict ?? visibleRisk)!.kind]} still visible · Review</button>}
@@ -252,22 +292,28 @@ export function App() {
           <div>
             <button className="more" aria-expanded={tools} onClick={() => setTools(!tools)}>Tools</button>
             <div className={tools ? 'actions open' : 'actions'} onClick={() => setTools(false)}>
-              <button onClick={s.stepBack} disabled={!s.canUndo || s.asking}>Undo</button>
-              <button aria-pressed={drawing} disabled={s.asking} onClick={() => { setView(undefined); setSelecting(false); setDrawing(!drawing) }}>Draw<span className="long"> a cover</span></button>
-              <button onClick={() => exportPicture(save)} disabled={s.asking}>Save</button>
-              {canShare && <button className="sharebtn" onClick={() => exportPicture(share)} disabled={s.asking}>Share</button>}
+              <button onClick={s.stepBack} disabled={!s.canUndo || s.asking || s.reading}>Undo</button>
+              <button aria-pressed={drawing} disabled={s.asking || s.reading} onClick={() => { setView(undefined); setSelecting(false); setDrawing(!drawing) }}>Draw<span className="long"> a cover</span></button>
+              <button onClick={() => exportPicture(save)} disabled={s.asking || s.reading}>{shot.second ? "Save both" : "Save"}</button>
+              {canShare && <button className="sharebtn" onClick={() => exportPicture(share)} disabled={s.asking || s.reading}>Share</button>}
             </div>
-            <button className="primary" onClick={() => exportPicture(copy)} disabled={s.asking}>Copy picture</button>
+            <button className="primary" onClick={() => exportPicture(copy)} disabled={s.asking || s.reading}>{shot.second ? "Copy both" : "Copy picture"}</button>
           </div>
         </footer>
       </main>
 
+      {link && s.answers && <TogetherReview finding={link} pages={s.pages} hidden={s.covered} verdict={s.answers.verdict}
+        onClose={() => setLink(undefined)} onCover={(id) => { setLink(undefined); setView(undefined); setSelecting(false); s.applySuggestion(id, approved) }} />}
       <dialog ref={consent} aria-labelledby="consent-title">
         <h2 id="consent-title">Send these words to Gemini?</h2>
         <p>Only the visible words below, the audience, your claim and region labels go to Gemini. New words require another review. Google may retain requests for abuse monitoring.</p>
         <p className="brief-review">{FOR[approved.audience]} · {approved.claim}</p>
         <div className="words">
-          {approved.items.map((i) => i.text === null ? <i key={i.id}>{KIND_LABEL[i.kind]}</i> : <span key={i.id}>{i.text}</span>)}
+          {s.pages.map((_, index) => <div key={index} className="approval-page">
+            {shot.second && <strong>Screenshot {index + 1}</strong>}
+            {approved.items.filter((item) => sourceOf(item) === index + 1).map((i) =>
+              i.text === null ? <i key={i.id}>{KIND_LABEL[i.kind]}</i> : <span key={i.id}>{i.text}</span>)}
+          </div>)}
         </div>
         <form method="dialog">
           <button>Not now</button>

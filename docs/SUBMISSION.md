@@ -16,6 +16,8 @@ You paste a screenshot, then say who it's for and what it should show. ShareCut 
 
 For a group chat, choose Keep this visible and tap the message announcing the new meetup time. The rest of the screenshot is covered. Tap a cover to preview what someone could learn if you removed it.
 
+Two screenshots can each look safe and still give someone away as a pair. In ShareCut Together, one says "I'm the only one opening up" and the other is a roster with a single opening shift at that time. ShareCut shows the two clues side by side, suggests the one cover that breaks the link, and checks that the new meeting time still stands.
+
 In ID & Documents mode, choose the fields you need from an Aadhaar, PAN, passport or other document image. ShareCut builds a text-only sharing copy locally and checks the selected fields before export. The original image, portrait, signature and QR code stay out of that copy.
 
 Cover one of the two charges by hand and the Recipient objects at once. Switch from "official support" to "everyone online" and the order number disappears, because the public doesn't need it.
@@ -29,6 +31,7 @@ Anyone who sends screenshots to support, colleagues, friends or the internet. Th
 - OCR runs in the browser with Tesseract. A detector labels every word it reads.
 - Referees receive a structured draft in which covered regions are null, so they cannot see or leak them.
 - For each inference, ShareCut covers one suspected clue and attacks again to see which clue caused it. A weighted set cover then picks the cheapest cuts, and evidence the Recipient relies on is protected.
+- For a pair, both referees see the visible words of both images. A cover is suggested only after a fresh attack shows that the link is gone.
 - The finished picture goes through OCR again as a last check.
 - The referees have two engines: rules that run on the device, and Gemini 3.8 Flash with structured outputs. Gemini only ever receives visible words, after the user has reviewed them.
 

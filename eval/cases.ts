@@ -36,7 +36,8 @@ function screen(seed: number, lines: (Line | null)[]): Pick<Case, 'image' | 'tru
   for (const t of texts) {
     // `only` narrows the ground truth to the sensitive value inside a sentence.
     c.font = `${t.bold ? 700 : 400} ${t.size}px ${'mono' in t && t.mono ? 'Menlo, Consolas, monospace' : 'Helvetica, Arial, sans-serif'}`
-    const value = ('only' in t && t.only) || t.t
+    // The door code is covered on its own, which leaves a harmless "Note:" in view.
+    const value = ('only' in t && t.only) || t.t.replace(/^Note: (?=door code)/, '')
     const w = c.measureText(value).width
     const lead = c.measureText(t.t.slice(0, t.t.indexOf(value))).width
     truth.push({ text: value, role: t.role, box: { x: 'right' in t && t.right ? t.x - w : t.x + lead, y: t.y - t.size * 0.72, w, h: t.size * 0.72 } })

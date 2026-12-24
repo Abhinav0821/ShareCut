@@ -123,3 +123,27 @@ export async function documentSample() {
     { t: 'XXXX XXXX 4821', x: 36, y: 350, bold: true, size: 36 },
   ])
 }
+
+export function togetherSample() {
+  const announcement = paint(390, '#eaf3f1', (ctx) => {
+    card(ctx, 22, 104, 736, 245, '#fff')
+  }, [
+    { t: 'Film club', x: 48, y: 66, size: 36, bold: true },
+    { t: 'The meeting moved to 7:30 PM', x: 48, y: 169, size: 32, bold: true },
+    { t: "I’m the only one opening up", x: 48, y: 233, size: 30 },
+    { t: 'See you there!', x: 48, y: 306, color: grey },
+  ])
+  const roster = paint(390, '#fff5dc', (ctx) => {
+    card(ctx, 22, 104, 736, 245, '#fff')
+  }, [
+    { t: 'Film club roster', x: 48, y: 66, size: 36, bold: true },
+    { t: 'Opening shift', x: 48, y: 169, size: 30, bold: true },
+    { t: '7:30 PM', x: 280, y: 169, size: 30 },
+    { t: 'Badge: Blue Fox', x: 492, y: 169, size: 28 },
+    { t: 'Closing shift', x: 48, y: 245, size: 30 },
+    { t: '10:00 PM', x: 280, y: 245, size: 30 },
+    { t: 'Badge: Red Owl', x: 492, y: 245, size: 28 },
+    { t: 'Contact: (503) 555-0142', x: 48, y: 310, color: grey },
+  ])
+  return [announcement, roster]
+}

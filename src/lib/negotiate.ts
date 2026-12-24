@@ -1,4 +1,5 @@
 import type { Audience, Category, Finding, Kind, Verdict } from '../../shared/types.ts'
+import { acrossImages } from './together.ts'
 import type { Engine } from './engine.ts'
 import { GUARDED, KIND_LABEL, firstPass, toDraft, type Region } from './model.ts'
 
@@ -40,9 +41,14 @@ export const relevant = (findings: Finding[], audience: Audience, visible: (id: 
     .map((f) => ({ ...f, clues: f.clues.filter(visible) }))
     .filter((f) => f.clues.length > 0)
 
-/** The same inference is considered still alive if its category survives on any of the same clues. */
-const survives = (f: Finding, after: Finding[]) =>
-  after.some((g) => g.category === f.category && g.clues.some((c) => f.clues.includes(c)))
+/**
+ * The same inference is considered still alive if its category survives on any of the same clues.
+ * A link between two screenshots only survives as another link: a clue left in one image is a separate finding.
+ */
+const survives = (f: Finding, after: Finding[], regions: Region[]) => {
+  const linked = acrossImages(f, regions)
+  return after.some((g) => g.category === f.category && g.clues.some((c) => f.clues.includes(c)) && (!linked || acrossImages(g, regions)))
+}
 
 export async function negotiate(opts: {
   regions: Region[]
@@ -96,7 +102,10 @@ export async function negotiate(opts: {
       moves.push({ id, action: 'uncover', why: `Recipient needs the ${KIND_LABEL[r.kind].toLowerCase()} ${why}` })
     }
 
-    for (const cut of await chooseCuts(findings.filter((f) => f.clues.every((c) => !next.has(c))), next, needed)) {
+    // Review a link between images explicitly. Ordinary single-image cuts remain automatic.
+    const linked = findings.filter((f) => acrossImages(f, regions))
+    const automatic = findings.filter((f) => !linked.includes(f))
+    for (const cut of await chooseCuts(automatic, next, needed)) {
       if (next.has(cut.id)) continue
       next.add(cut.id)
       strangerCovered.add(cut.id)
@@ -118,7 +127,7 @@ export async function negotiate(opts: {
     const without = new Set(hidden)
     without.delete(id)
     const after = await attack(without)
-    if (after.every((finding) => survives(finding, remaining))) {
+    if (after.every((finding) => survives(finding, remaining, regions))) {
       remaining = after
       hidden = without
       restored = true
@@ -126,6 +135,13 @@ export async function negotiate(opts: {
   }
   if (restored) {
     last = { ...last, hidden, findings: remaining, moves: [] }
+    rounds[rounds.length - 1] = last
+  }
+  if (regions.some((r) => r.image === 2)) {
+    const protectedIds = new Set([...locked, ...last.verdict.reliedOn])
+    const proposed = await suggestCovers(last.findings, regions, protectedIds, hidden, attack, engine.name === 'gemini' ? MAX_PROBES : Infinity)
+    signal?.throwIfAborted()
+    last = { ...last, findings: proposed }
     rounds[rounds.length - 1] = last
   }
   return {
@@ -146,7 +162,7 @@ export async function negotiate(opts: {
     const breaks = new Map<string, Set<Finding>>()
     await Promise.all(probed.map(async (id) => {
       const after = await attack(new Set([...from, id]))
-      breaks.set(id, new Set(findings.filter((f) => f.clues.includes(id) && !survives(f, after))))
+      breaks.set(id, new Set(findings.filter((f) => f.clues.includes(id) && !survives(f, after, regions))))
     }))
     const cuts: Move[] = []
     let open = findings
@@ -165,4 +181,30 @@ export async function negotiate(opts: {
       if (!cuts.some((c) => c.id === id)) cuts.push({ id, action: 'cover', why: f.claim })
     return cuts
   }
+}
+
+/** Only offer a cut if a fresh check loses the link and finds no other link in its place. */
+export async function suggestCovers(
+  findings: Finding[], regions: Region[], protectedIds: ReadonlySet<string>, hidden: ReadonlySet<string>,
+  attack: (mask: ReadonlySet<string>) => Promise<Finding[]>, limit = Infinity,
+): Promise<Finding[]> {
+  const byId = new Map(regions.map((r) => [r.id, r]))
+  // Words such as "I'm the only one" single a person out and rarely matter to the reader, so they go first.
+  const price = (id: string) => /\b(?:only|alone|by myself|just me)\b/i.test(byId.get(id)!.text) ? 0.5 : cost(byId.get(id)!)
+  const links = findings.filter((f) => acrossImages(f, regions))
+  const candidates = [...new Set(links.flatMap((f) => f.clues))]
+    .filter((id) => !hidden.has(id) && !protectedIds.has(id))
+    .sort((a, b) => price(a) - price(b)).slice(0, limit)
+  const probes = await Promise.all(candidates.map(async (id) => {
+    // A failed probe costs one suggestion, not the review that has already finished.
+    const after = await attack(new Set([...hidden, id])).catch(() => undefined)
+    const safe = after?.every((f) => !acrossImages(f, regions) || survives(f, findings, regions))
+    const broken = safe ? links.filter((f) => f.clues.includes(id) && !survives(f, after!, regions)) : []
+    return { id, broken, score: broken.length / price(id) }
+  }))
+  probes.sort((a, b) => b.score - a.score)
+  return findings.map((f) => {
+    const suggestion = probes.find((p) => p.broken.includes(f))
+    return suggestion ? { ...f, suggested: suggestion.id } : f
+  })
 }

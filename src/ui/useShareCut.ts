@@ -6,19 +6,28 @@ import { detect } from '../lib/detect.ts'
 import { geminiAvailable, approvedEngine, deviceEngine, RefereeError } from '../lib/engine.ts'
 import { loadImage } from '../lib/load.ts'
 import { firstPass, toDraft, type Box, type Region, type Segment } from '../lib/model.ts'
-import { negotiate, relevant, type Round } from '../lib/negotiate.ts'
+import { negotiate, relevant, suggestCovers, type Round } from '../lib/negotiate.ts'
 import { readImage, warmUp } from '../lib/ocr.ts'
 import { findPictures, overlaps } from '../lib/pictures.ts'
 import { checkExport, renderShared, type ExportCheck } from '../lib/render.ts'
-import { SAMPLES, documentSample } from '../lib/samples.ts'
+import { joinRegions, sourceOf } from '../lib/together.ts'
+import { SAMPLES, documentSample, togetherSample } from '../lib/samples.ts'
 
-export interface Shot { image: HTMLCanvasElement; regions: Region[]; document?: Segment[] }
+export interface Shot { image: HTMLCanvasElement; second?: HTMLCanvasElement; regions: Region[]; document?: Segment[] }
 interface Edit { keepOnly?: boolean; evidence: ReadonlySet<string>; hidden: ReadonlySet<string>; locked: ReadonlySet<string>; regions: Region[] }
 interface Answers { findings: Finding[]; verdict: Verdict }
 export const OWN_WORDS = 'own'
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+const readShot = async (image: HTMLCanvasElement, progress: (n: number) => void, isDocument = false): Promise<Shot> => {
+  const segments = await readImage(image, progress)
+  if (isDocument || documentType(segments) !== 'Other ID or document') return { image, regions: [], document: segments }
+  const words = detect(segments)
+  if (!words.length) throw new Error('I couldn’t find readable text. Try a clearer screenshot.')
+  return { image, regions: [...words, ...findPictures(image, words)] }
+}
 
 export function useShareCut() {
   const [shot, setShot] = useState<Shot>()
@@ -39,47 +48,88 @@ export function useShareCut() {
   const [check, setCheck] = useState<ExportCheck | 'failed'>()
   const run = useRef<AbortController>(undefined)
   const loading = useRef(0)
+  /** Set when a screenshot joins or leaves, so the covers already chosen survive the new review. */
+  const keepCovers = useRef(false)
 
   const claim = claimId === OWN_WORDS ? ownWords.trim() : CLAIMS.find((c) => c.id === claimId)!.label
   const covered = useMemo(() => effective(edit), [edit])
 
   useEffect(() => { warmUp(); void geminiAvailable().then(setGemini) }, [])
 
-  const open = useCallback(async (get: () => Promise<HTMLCanvasElement>, isDocument = false) => {
+  const open = useCallback(async (get: () => Promise<HTMLCanvasElement[]>, isDocument = false) => {
     const ticket = ++loading.current
     run.current?.abort()
     setShot(undefined); setReading(true); setProgress(0); setError('')
+    setEdit({ regions: [], evidence: new Set(), hidden: new Set(), locked: new Set() })
+    setAnswers(undefined); setUndo([]); setCheck(undefined); setRounds([])
     try {
-      const image = await get()
-      const segments = await readImage(image, setProgress)
+      const images = await get()
+      const first = await readShot(images[0]!, (n) => setProgress(n / images.length), isDocument)
       if (ticket !== loading.current) return
+      if (images.length > 1) {
+        const second = await readShot(images[1]!, (n) => setProgress((1 + n) / 2))
+        if (ticket !== loading.current) return
+        if (first.document || second.document) throw new Error('Open identity documents separately in ID & Documents.')
+        first.second = second.image
+        first.regions = joinRegions(first.regions, second.regions)
+      }
       setUseGemini(false)
       setOwnWords('')
-      setUndo([])
-      setAnswers(undefined)
-      setCheck(undefined)
       setAsking(false)
-      setRounds([])
-      if (isDocument || documentType(segments) !== 'Other ID or document') {
-        setEdit({ regions: [], evidence: new Set(), hidden: new Set(), locked: new Set() })
-        setShot({ image, regions: [], document: segments })
-        return
-      }
-      const words = detect(segments)
-      const regions = [...words, ...findPictures(image, words)]
-      if (!regions.length) throw new Error('I couldn’t find any text in that picture. ShareCut works on screenshots with words in them.')
-      const guess = guessClaim(regions)
+      const guess = guessClaim(first.regions)
       setClaimId(guess); setAudience(guessAudience(guess))
-      setEdit({ hidden: firstPass(regions, guessAudience(guess)), locked: new Set(), evidence: new Set(), regions })
-      setShot({ image, regions })
+      setEdit({ hidden: firstPass(first.regions, guessAudience(guess)), locked: new Set(), evidence: new Set(), regions: first.regions })
+      setShot(first)
     } catch (e) {
       if (ticket === loading.current) setError(e instanceof Error ? e.message : 'Something went wrong while reading that picture.')
     } finally {
       if (ticket === loading.current) setReading(false)
     }
   }, [])
-  const openFile = useCallback((f: Blob, isDocument = false) => void open(() => loadImage(f), isDocument), [open])
-  const openSample = useCallback((id: string) => void open(async () => id === 'document' ? documentSample() : SAMPLES.find((s) => s.id === id)!.draw(), id === 'document'), [open])
+  const openFile = useCallback((f: Blob, isDocument = false) => void open(async () => [await loadImage(f)], isDocument), [open])
+  const openSample = useCallback((id: string) => void open(async () => {
+    if (id === 'together') return togetherSample()
+    if (id === 'document') return [await documentSample()]
+    return [SAMPLES.find((sample) => sample.id === id)!.draw()]
+  }, id === 'document'), [open])
+  const openPair = useCallback((files: Blob[]) => {
+    if (files.length !== 2) { setError('Choose exactly two screenshots to review together.'); return }
+    void open(() => Promise.all(files.map(loadImage)))
+  }, [open])
+  const addSecond = useCallback(async (file: Blob) => {
+    if (!shot || shot.document || shot.second || reading || asking) return
+    const ticket = ++loading.current
+    setReading(true); setProgress(0); setError('')
+    try {
+      const image = await loadImage(file)
+      const second = await readShot(image, setProgress)
+      if (ticket !== loading.current) return
+      if (second.document) throw new Error('Open identity documents separately in ID & Documents.')
+      const regions = joinRegions(shot.regions, second.regions)
+      const added = regions.filter((r) => r.image === 2)
+      const hidden = new Set([...edit.hidden, ...(edit.keepOnly ? added.map((r) => r.id) : firstPass(added, audience))])
+      keepCovers.current = true
+      setEdit({ ...edit, hidden, regions: [...edit.regions, ...added] })
+      setShot({ ...shot, second: image, regions })
+      if (claimId === 'said' && !edit.evidence.size) setClaimId(guessClaim(regions))
+      setUseGemini(false)
+    } catch (error) {
+      if (ticket === loading.current) setError(error instanceof Error ? error.message : 'Could not read the second screenshot.')
+    } finally {
+      if (ticket === loading.current) setReading(false)
+    }
+  }, [shot, reading, asking, edit, audience, claimId])
+  const removeSecond = () => {
+    if (!shot?.second) return
+    setError('')
+    const regions = edit.regions.filter((r) => sourceOf(r) === 1)
+    const ids = new Set(regions.map((r) => r.id))
+    const retain = (values: ReadonlySet<string>) => new Set([...values].filter((id) => ids.has(id)))
+    keepCovers.current = true
+    setEdit({ ...edit, regions, hidden: retain(edit.hidden), locked: retain(edit.locked), evidence: retain(edit.evidence) })
+    setShot({ image: shot.image, regions: shot.regions.filter((r) => sourceOf(r) === 1) })
+    setUseGemini(false)
+  }
   const close = useCallback(() => {
     loading.current++
     run.current?.abort()
@@ -147,7 +197,8 @@ export function useShareCut() {
     if (!shot || shot.document) return
     run.current?.abort()
     const previous = currentEdit.current
-    const hidden = previous.keepOnly ? new Set(previous.hidden) : firstPass(shot.regions, audience)
+    const hidden = previous.keepOnly || keepCovers.current ? new Set(previous.hidden) : firstPass(shot.regions, audience)
+    keepCovers.current = false
     if (useGemini) for (const id of previous.hidden) hidden.add(id)
     for (const region of previous.regions) {
       if (region.kind === 'manual' || (previous.locked.has(region.id) && previous.hidden.has(region.id))) hidden.add(region.id)
@@ -170,8 +221,23 @@ export function useShareCut() {
     const mask = effective(next)
     const d = toDraft(next.regions, mask, audience, claim, next.evidence)
     const [found, verdict] = await Promise.all([deviceEngine.attack(d), deviceEngine.judge(d)])
-    return { findings: relevant(found, audience, (id) => !mask.has(id)), verdict }
-  }, [audience, claim])
+    const findings = relevant(found, audience, (id) => !mask.has(id))
+    if (!shot?.second) return { findings, verdict }
+    const protectedIds = new Set([...next.locked, ...verdict.reliedOn, ...next.evidence])
+    const proposed = await suggestCovers(findings, next.regions, protectedIds, mask, async (hidden) => {
+      const draft = toDraft(next.regions, hidden, audience, claim, next.evidence)
+      return relevant(await deviceEngine.attack(draft), audience, (id) => !hidden.has(id))
+    })
+    return { findings: proposed, verdict }
+  }, [audience, claim, shot])
+
+  const applySuggestion = (id: string, approved: Draft) => {
+    const next = { ...edit, hidden: new Set([...edit.hidden, id]), locked: new Set([...edit.locked, id]) }
+    if (!useGemini) return void apply(next)
+    // A cover only removes approved words. Recheck both reviewers against the reduced draft.
+    setUndo((previous) => [...previous.slice(-49), edit])
+    void start(next, approved)
+  }
 
   const apply = useCallback(async (next: Edit, remember = true) => {
     run.current?.abort()
@@ -224,49 +290,58 @@ export function useShareCut() {
     hidden.add(id)
     void apply({ ...edit, hidden, locked: new Set([...edit.locked, id]) })
   }, [edit, apply, restored])
-  const drawCover = useCallback((box: Box) => {
+  const drawCover = useCallback((box: Box, image: 1 | 2 = 1) => {
     const id = `m${edit.regions.filter((r) => r.kind === 'manual').reduce((n, r) => Math.max(n, Number(r.id.slice(1)) + 1), 0)}`
-    void apply({ ...edit, regions: [...edit.regions, { id, kind: 'manual', text: '', row: 5000, box }], hidden: new Set([...edit.hidden, id]) })
+    void apply({ ...edit, regions: [...edit.regions, { id, image, kind: 'manual', text: '', row: 5000, box }], hidden: new Set([...edit.hidden, id]) })
   }, [edit, apply])
   const stepBack = useCallback(() => {
     const last = undo.at(-1)
     if (last) { setUndo((u) => u.slice(0, -1)); void apply(last, false) }
   }, [undo, apply])
 
-  const output = useMemo(() => {
-    if (!shot || shot.document) return
-    return renderShared(shot.image, edit.regions, covered, edit.keepOnly)
+  const pages = useMemo(() => {
+    if (!shot || shot.document) return []
+    return [shot.image, ...(shot.second ? [shot.second] : [])].map((image, index) => {
+      const regions = edit.regions.filter((r) => sourceOf(r) === index + 1)
+      return { image, regions, output: renderShared(image, regions, covered, edit.keepOnly) }
+    })
   }, [shot, edit, covered])
 
   // Read the finished picture back once things settle.
   useEffect(() => {
-    if (!output || asking || !answers) return
+    if (!pages.length || asking || !answers) return
     let live = true
     const t = setTimeout(async () => {
       try {
-        const result = await checkExport(output, edit.regions, covered, answers.verdict.reliedOn)
+        const result: ExportCheck = { leaked: [], lost: [] }
+        for (const page of pages) {
+          if (!live) return
+          const checked = await checkExport(page.output, page.regions, covered, answers.verdict.reliedOn, edit.regions)
+          result.leaked.push(...checked.leaked.filter((r) => !result.leaked.includes(r)))
+          result.lost.push(...checked.lost)
+        }
         if (live) setCheck(result)
       } catch { if (live) setCheck('failed') }
     }, 700)
     return () => { live = false; clearTimeout(t) }
-  }, [output, asking, answers, edit.regions, covered])
+  }, [asking, answers, pages, covered, edit.regions])
 
   return {
     shot, reading, progress, error, setError, audience, setAudience, claimId, setClaimId, ownWords, setOwnWords, claim,
-    gemini, useGemini, setUseGemini, asking, edit, covered, output, answers, rounds, edited, check,
-    selectEvidence, hidePrivate, resetSelection, evaluate, restored,
-    canUndo: undo.length > 0, openFile, openSample, close, start, toggle, drawCover, stepBack,
+    gemini, useGemini, setUseGemini, asking, edit, covered, pages, answers, rounds, edited, check,
+    selectEvidence, hidePrivate, resetSelection, evaluate, restored, applySuggestion,
+    canUndo: undo.length > 0, openFile, openPair, addSecond, removeSecond, openSample, close, start, toggle, drawCover, stepBack,
   }
 }
 
 /** A hand-drawn box also covers, for the referees, every region it touches. */
 export function effective({ regions, hidden }: Pick<Edit, 'regions' | 'hidden'>): ReadonlySet<string> {
-  const boxes = regions.filter((r) => r.kind === 'manual' && hidden.has(r.id)).map((r) => r.box)
+  const boxes = regions.filter((r) => r.kind === 'manual' && hidden.has(r.id))
   if (!boxes.length) return hidden
   const out = new Set(hidden)
   for (const r of regions) {
     if (r.kind === 'manual') continue
-    if (boxes.some((box) => overlaps(box, r.box))) out.add(r.id)
+    if (boxes.some((manual) => sourceOf(manual) === sourceOf(r) && overlaps(manual.box, r.box))) out.add(r.id)
   }
   return out
 }

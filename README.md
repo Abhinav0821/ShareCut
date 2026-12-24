@@ -10,6 +10,14 @@ Paste a screenshot, say who it is for and what it should show, and get a copy th
 
 In document mode, the browser reads text, checks for QR codes and barcodes, and builds a new PNG from only the selected text. No original pixels are copied. The Aadhaar, PAN and passport presets recognize common fields, with a generic option for other documents. Review the selected text against the original before saving. This is a sharing copy, not a credential or a substitute for official verification.
 
+## ShareCut Together
+
+Choose **ShareCut Together** to open two screenshots, or use **Add another screenshot** in the editor. **Try a pair** demonstrates a club announcement and a volunteer roster. A lone opening shift and the same time can connect a speaker to a roster entry even after their phone number is covered.
+
+Both screenshots use one audience and one claim. **Review link** shows the relevant parts side by side. Preview a proposed cover, apply it or leave the images as they are. ShareCut tests possible covers against the visible clues and protects evidence cited by the Recipient. Undo restores the previous edit. **Copy both** and **Save both** produce one PNG with the first screenshot above the second.
+
+The local rules check matching solo shifts and repeated references. One payment that appears on both a receipt and a statement does not count as a double charge. Gemini can reason about other connections after you review the visible words for each image. OCR and export checks run on-device. Check the result yourself, especially when dates, names or small text are unclear. ID documents use their separate local workflow.
+
 ## The problem
 
 People share screenshots to prove things: a double charge, a crash, what somebody said. Redaction tools look for formats such as emails and phone numbers. That leaves two gaps:

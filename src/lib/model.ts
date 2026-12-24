@@ -5,7 +5,7 @@ export interface Box { x: number; y: number; w: number; h: number }
 export interface Word { text: string; conf: number; box: Box }
 /** Words that sit together on one visual row. */
 export interface Segment { row: number; words: Word[]; box: Box }
-export interface Region { id: string; kind: Kind; text: string; row: number; box: Box }
+export interface Region { image?: 1 | 2; id: string; kind: Kind; text: string; row: number; box: Box }
 
 export const union = (boxes: Box[]): Box => {
   const x = Math.min(...boxes.map((b) => b.x))
@@ -51,7 +51,7 @@ export function toDraft(regions: Region[], hidden: ReadonlySet<string>, audience
   return {
     audience, claim, ...(evidence?.size ? { evidence: [...evidence] } : {}),
     items: regions.filter((r) => r.kind !== 'manual').map((r) => ({
-      id: r.id, row: r.row, kind: r.kind,
+      ...(r.image ? { image: r.image } : {}), id: r.id, row: r.row, kind: r.kind,
       text: hidden.has(r.id) ? null
         : hasRawIdentifier(r.text) ? `(${KIND_LABEL[r.kind].toLowerCase()} visible)`
         : r.text.slice(0, 600),

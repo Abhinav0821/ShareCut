@@ -1,5 +1,7 @@
 import type { Audience, Draft, DraftItem, Verdict } from '../../shared/types.ts'
 import type { Region } from './model.ts'
+import { sourceOf } from './together.ts'
+import { clockValue, dayOf, sameClock } from './when.ts'
 
 export interface Claim {
   id: string
@@ -30,10 +32,13 @@ function withReference(d: Draft, v: Verdict): Verdict {
 const CHARGE = /\b(?:charged|paid|payment|debited|debit|billed|card charge|upi transfer)\b/i
 const payment = (text: string) => CHARGE.test(text) && !/\b(?:subtotal|total|fee|refund|reversed|pending|failed|declined|unpaid|due)\b/i.test(text)
 
+const amountKey = (text: string) => text.toLowerCase().replace(/[\s,]/g, '')
+
 function doubleCharge(d: Draft): Verdict {
   const groups = new Map<string, DraftItem[]>()
   for (const i of seen(d)) if (i.kind === 'amount' && payment(rowText(d, i.row))) {
-    const key = i.text!.toLowerCase().replace(/[\s,]/g, '')
+    // A receipt and a statement can both show one payment, so entries only count within one screenshot.
+    const key = sourceOf(i) + ':' + amountKey(i.text!)
     const entries = groups.get(key) ?? []
     if (!entries.some((entry) => entry.row === i.row)) groups.set(key, [...entries, i])
   }
@@ -46,9 +51,11 @@ function doubleCharge(d: Draft): Verdict {
     })
   }
   const missing = covered(d, 'amount')
+  const keys = [...groups.keys()].map((key) => key.slice(2))
+  const once = new Set(keys).size < keys.length
   return withReference(d, {
     satisfied: false,
-    say: 'I can’t confirm this. I need two distinct payment entries with matching amounts.',
+    say: once ? 'Each screenshot shows this amount once. That could be one payment seen twice.' : 'I can’t confirm this. I need two distinct payment entries with matching amounts.',
     reliedOn: ids(pair ?? []), needs: missing.map((i) => ({ id: i.id, why: 'it may be the second charge' })),
   })
 }
@@ -71,15 +78,6 @@ function costSplit(d: Draft): Verdict {
   return { satisfied: false, say: 'I can’t see how much it came to.', reliedOn: [], needs: covered(d, 'amount').map((i) => ({ id: i.id, why: 'it may be the total' })) }
 }
 
-function clockValue(text: string): number | undefined {
-  const parts = /^(\d{1,2})[:.](\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(text)
-  if (!parts) return
-  const hour = Number(parts[1]), minute = Number(parts[2]), second = Number(parts[3] ?? 0)
-  if (minute > 59 || second > 59 || (parts[4] ? hour < 1 || hour > 12 : hour > 23)) return
-  const h = parts[4] ? hour % 12 + (parts[4].toLowerCase() === 'pm' ? 12 : 0) : hour
-  return h * 3600 + minute * 60 + second
-}
-
 function lateDelivery(d: Draft): Verdict {
   const times = seen(d).filter((i) => i.kind === 'time')
   const promised = times.filter((i) => /\b(?:promised|expected|scheduled|due|estimated|eta)\b/i.test(rowText(d, i.row)))
@@ -93,10 +91,29 @@ function lateDelivery(d: Draft): Verdict {
   if (!p || !a || promised.length !== 1 || actual.length !== 1 || p.row === a.row) return fail(unclear)
   const start = clockValue(p.text!), end = clockValue(a.text!)
   const dates = seen(d).filter((i) => i.kind === 'date')
-  if (start === undefined || end === undefined || new Set(dates.map((i) => i.text)).size > 1 || covered(d, 'date').length) return fail(unclear)
+  if (start === undefined || end === undefined || new Set(dates.map((i) => dayOf(i.text!) ?? i.text)).size > 1 || covered(d, 'date').length) return fail(unclear)
+  if (sourceOf(p) !== sourceOf(a) && new Set(dates.map(sourceOf)).size < 2)
+    return fail('The two times are in different screenshots. I need the date in both to know it’s one delivery.')
   if (end <= start) return fail('I can’t confirm this. The delivery time is no later than the promised time.')
   const evidence = seen(d).filter((i) => i.row === p.row || i.row === a.row || i.kind === 'date')
   return withReference(d, { satisfied: true, say: `Delivered at ${a.text}, after the promised ${p.text}.`, reliedOn: ids(evidence), needs: [] })
+}
+
+const CHANGED = /\b(?:meeting|meetup|session|event)\b.*\b(?:moved|rescheduled|changed|now)\b/i
+const announces = (text: string) => CHANGED.test(text) && !/(?:\bnot|\bnever|n['’]t)\s+(?:been\s+)?(?:moved|rescheduled|changed)\b/i.test(text)
+
+function meetingChange(d: Draft): Verdict {
+  const changed = seen(d).filter((i) => i.kind === 'text' && announces(i.text!))
+  const onRow = (i: DraftItem) => i.kind === 'time' && changed.some((c) => c.row === i.row)
+  const times = seen(d).filter(onRow)
+  // "Moved from 6:00 to 7:30" names both times. The new one comes last.
+  const latest = changed.map((c) => times.filter((t) => t.row === c.row).at(-1)).filter((t) => t !== undefined)
+  if (!latest.length || latest.some((t) => !sameClock(t.text!, latest[0]!.text!))) return {
+    satisfied: false,
+    say: latest.length ? 'I can see more than one new time. Which is right?' : 'I need the change announcement and its new time.',
+    reliedOn: [], needs: latest.length ? [] : d.items.filter((i) => i.text === null && onRow(i)).map((i) => ({ id: i.id, why: 'it may be the new time' })),
+  }
+  return { satisfied: true, say: `The announcement shows the new time, ${latest[0]!.text!.replace(/[.,;!?]+$/, '')}.`, reliedOn: ids([...changed, ...times]), needs: [] }
 }
 
 function whatWasSaid(): Verdict {
@@ -110,6 +127,7 @@ export const CLAIMS: Claim[] = [
   { id: 'error', label: 'the app shows an error', judge: errorShown },
   { id: 'cost', label: 'what it cost', judge: costSplit },
   { id: 'late', label: 'it arrived late', judge: lateDelivery },
+  { id: 'meeting', label: 'the meeting time changed', judge: meetingChange },
   { id: 'said', label: 'what was said', judge: whatWasSaid },
 ]
 
@@ -126,13 +144,14 @@ export function judgeCustom(d: Draft): Verdict {
 
 export function guessClaim(regions: Region[]): string {
   if (regions.some((r) => /\b(?:promised|expected)\b/i.test(r.text)) && regions.some((r) => /\b(?:arrived|delivered)\b/i.test(r.text))) return 'late'
+  if (regions.some((r) => r.image === 2) && regions.some((r) => announces(r.text)) && regions.some((r) => r.kind === 'time')) return 'meeting'
   if (regions.some((r) => r.kind === 'error')) return 'error'
   const amounts = regions.filter((r) => r.kind === 'amount')
   const rows = new Map(amounts.map((a) => [a.id, regions.filter((r) => r.row === a.row).map((r) => r.text).join(' ')]))
-  const charges = amounts.filter((a) => payment(rows.get(a.id)!)).map((a) => a.text.trim())
+  const charges = amounts.filter((a) => payment(rows.get(a.id)!)).map((a) => sourceOf(a) + ':' + amountKey(a.text))
   if (new Set(charges).size < charges.length) return 'double'
   return amounts.length >= 3 || amounts.some((a) => /total|each|owe/i.test(rows.get(a.id)!)) ? 'cost' : 'said'
 }
 
 export const guessAudience = (claimId: string): Audience =>
-  claimId === 'error' ? 'work' : claimId === 'double' || claimId === 'late' ? 'support' : claimId === 'said' ? 'public' : 'friends'
+  claimId === 'error' ? 'work' : claimId === 'double' || claimId === 'late' ? 'support' : claimId === 'said' || claimId === 'meeting' ? 'public' : 'friends'

@@ -1,4 +1,5 @@
 import type { Category, Draft, DraftItem, Finding } from '../../shared/types.ts'
+import { linkedFindings, sourceOf } from './together.ts'
 
 /**
  * On-device Stranger: a small knowledge base of how visible scraps combine into a fact about a person.
@@ -21,7 +22,7 @@ const RULES: [Category, Rule][] = [
   ['routine', (v) => {
     const at = v.filter((i) => i.text !== null && /\b(?:delivered|arrived|dropped off|picked up|checked in)\b/i.test(i.text))
     return at.flatMap((w) => {
-      const when = v.filter((t) => t.kind === 'time' && Math.abs(t.row - w.row) <= 1)
+      const when = v.filter((t) => t.kind === 'time' && sourceOf(t) === sourceOf(w) && Math.abs(t.row - w.row) <= 1)
       return when.length ? [{ claim: `Someone was home at ${when[0]!.text}.`, confidence: 0.75, clues: [...when.map((t) => t.id), w.id] }] : []
     })
   }],
@@ -41,5 +42,5 @@ const RULES: [Category, Rule][] = [
 
 export function localStranger(draft: Draft): Finding[] {
   const visible = draft.items.filter((i) => i.text !== null)
-  return RULES.flatMap(([category, rule]) => rule(visible).map((f) => ({ category, ...f })))
+  return [...linkedFindings(visible), ...RULES.flatMap(([category, rule]) => rule(visible).map((f) => ({ category, ...f })))]
 }

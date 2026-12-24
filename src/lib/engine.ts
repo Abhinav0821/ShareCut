@@ -1,6 +1,7 @@
 import type { Draft, Finding, Verdict } from '../../shared/types.ts'
 import { CLAIMS, judgeCustom } from './claims.ts'
 import { localStranger } from './stranger.ts'
+import { acrossImages } from './together.ts'
 
 /** Both referees speak this interface; the negotiation does not know or care which one it has. */
 export interface Engine {
@@ -32,10 +33,14 @@ export class RefereeError extends Error {}
 
 /** Every probe must be a subset of the exact draft the user reviewed. */
 export function approvedEngine(approved: Draft): Engine {
-  const allowed = new Map(approved.items.map((item) => [item.id, item.text]))
+  const allowed = new Map(approved.items.map((item) => [item.id, item]))
   const verify = (draft: Draft) => {
     if (draft.audience !== approved.audience || draft.claim !== approved.claim ||
-        draft.items.some((item) => item.text !== null && item.text !== allowed.get(item.id))) {
+        draft.items.some((item) => {
+          const source = allowed.get(item.id)
+          return !source || item.image !== source.image || item.row !== source.row ||
+            item.kind !== source.kind || (item.text !== null && item.text !== source.text)
+        })) {
       throw new RefereeError('The visible words changed. Review them before asking Gemini again.')
     }
     return draft
@@ -65,7 +70,9 @@ export const geminiEngine: Engine = {
   // Rules and model miss different things, and the rules are free, so the Stranger gets both.
   attack: async (d, s) => {
     const { findings } = await ask<{ findings: Finding[] }>('/api/stranger', d, s)
-    const said = (f: Finding) => findings.some((g) => g.category === f.category && g.clues.some((c) => f.clues.includes(c)))
+    // A link between screenshots and a clue inside one of them are handled differently, so neither stands in for the other.
+    const said = (f: Finding) => findings.some((g) => g.category === f.category && acrossImages(f, d.items) === acrossImages(g, d.items) &&
+      g.clues.some((c) => f.clues.includes(c)))
     return [...findings, ...localStranger(d).filter((f) => !said(f))]
   },
   judge: (d, s) => ask<Verdict>('/api/recipient', d, s),

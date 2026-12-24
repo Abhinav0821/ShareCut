@@ -5,7 +5,7 @@
 | | Identifiers hidden | Indirect clues hidden | Proof kept |
 |---|---|---|---|
 | Format matching only | 66/140 (47%) | 0/64 (0%) | 72/72 (100%) |
-| ShareCut, first pass | 138/140 (99%) | 8/64 (13%) | 72/72 (100%) |
+| ShareCut, first pass | 138/140 (99%) | 10/64 (16%) | 72/72 (100%) |
 | ShareCut, after the referees | 138/140 (99%) | 44/64 (69%) | 72/72 (100%) |
 
 ## What ShareCut missed

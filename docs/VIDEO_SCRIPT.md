@@ -1,4 +1,4 @@
-# Demo video, about 2:40
+# Demo video, about 2:50
 
 Record at 1366×768 or larger. Load the page once beforehand so the OCR files are cached.
 
@@ -16,4 +16,5 @@ Record at 1366×768 or larger. Load the page once beforehand so the OCR files ar
 | 1:56 | Architecture diagram | "For every guess, we cover one clue and attack again, to find what really gave it away." |
 | 2:13 | Gemini mode, review dialog, then the result | "Those were rules running on my device. For subtler clues, Gemini referees. It gets only these words, never the picture." |
 | 2:26 | Results table | "In our earlier benchmark of 40 synthetic screenshots, format matching hid none of the indirect clues. With Gemini, ShareCut hid 84% and kept 71 of 72 pieces of proof." |
-| 2:38 | Phone view, Copy picture, review the warning | "Nothing to install, no account. ShareCut." |
+| 2:38 | **Try a pair**, Review link, Preview the cover, Apply cover | "Each of these looks safe alone. Together, they name the speaker. One cover breaks the link, and the new time still stands." |
+| 2:50 | Phone view, Copy picture, review the warning | "Nothing to install, no account. ShareCut." |

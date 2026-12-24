@@ -9,7 +9,8 @@ export const DraftSchema = z.object({
   evidence: z.array(id).max(400).optional(),
   items: z.array(z.object({
     id,
-    row: z.number().int().min(0).max(5000),
+    image: z.union([z.literal(1), z.literal(2)]).optional(),
+    row: z.number().int().min(0).max(10000),
     kind: z.enum(KINDS),
     text: z.string().max(600).nullable(),
   })).min(1).max(400),

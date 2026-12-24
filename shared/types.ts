@@ -14,6 +14,7 @@ export type Category = (typeof CATEGORIES)[number]
 
 /** One region as the referees see it. `text` is null whenever the region is covered. */
 export interface DraftItem {
+  image?: 1 | 2
   id: string
   row: number
   kind: Kind
@@ -29,6 +30,8 @@ export interface Draft {
 
 /** Something the Stranger worked out. */
 export interface Finding {
+  /** A tested cover for a cross-image finding, supplied by the client. */
+  suggested?: string
   category: Category
   claim: string
   confidence: number
