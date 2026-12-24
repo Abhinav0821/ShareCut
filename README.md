@@ -2,6 +2,8 @@
 
 **Show the proof. Keep the rest.**
 
+**Try it: https://sharecut.onrender.com** (the first load may take up to a minute while the free server wakes up)
+
 Paste a screenshot, say who it is for and what it should show, and get a copy that still makes your point without giving you away.
 
 ![ShareCut after both referees have finished](docs/final.png)

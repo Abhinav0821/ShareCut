@@ -3,6 +3,8 @@
 **Title:** ShareCut
 **Tagline:** Share a screenshot that still proves your point, without giving yourself away.
 **Track:** AI + Cybersecurity
+**Try it:** https://sharecut.onrender.com (the first load may take up to a minute)
+**Code:** https://github.com/Abhinav0821/ShareCut
 
 ## Inspiration
 
