@@ -18,8 +18,9 @@ function Thumb({ sample }: { sample: Sample }) {
 }
 
 export function Landing({ onFile, onSample, busy, progress, error }: {
-  onFile: (f: Blob) => void; onSample: (id: string) => void; busy: boolean; progress: number; error: string
+  onFile: (f: Blob, document?: boolean) => void; onSample: (id: string) => void; busy: boolean; progress: number; error: string
 }) {
+  const doc = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLInputElement>(null)
   return (
     <main className="landing">
@@ -42,6 +43,12 @@ export function Landing({ onFile, onSample, busy, progress, error }: {
         ) : (
           <>
             <button className="choose" onClick={() => input.current?.click()}>Choose a screenshot</button>
+            <div className="doc-links">
+              <button onClick={() => doc.current?.click()}>ID &amp; Documents</button>
+              <button onClick={() => onSample('document')}>Try a sample ID</button>
+            </div>
+            <input ref={doc} type="file" accept="image/*" hidden aria-label="Choose a document image"
+              onChange={(e) => { const file = e.target.files?.[0]; if (file) onFile(file, true); e.target.value = '' }} />
             <p className="hint"><span className="desk">Or drop it anywhere, or paste it. </span>The picture never leaves your device.</p>
             <input ref={input} id="file" type="file" accept="image/*" hidden aria-label="Choose a screenshot"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = '' }} />

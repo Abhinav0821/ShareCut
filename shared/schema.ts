@@ -6,6 +6,7 @@ const id = z.string().regex(/^[a-z]\d{1,4}$/)
 export const DraftSchema = z.object({
   audience: z.enum(AUDIENCES),
   claim: z.string().trim().min(1).max(200),
+  evidence: z.array(id).max(400).optional(),
   items: z.array(z.object({
     id,
     row: z.number().int().min(0).max(5000),

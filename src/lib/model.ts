@@ -47,9 +47,9 @@ export function firstPass(regions: Region[], audience: Audience): Set<string> {
  * The only thing a referee ever receives. Covered text becomes null. If the user chose to leave a raw
  * email, card or key visible, the referee learns that it is visible but not its value.
  */
-export function toDraft(regions: Region[], hidden: ReadonlySet<string>, audience: Audience, claim: string): Draft {
+export function toDraft(regions: Region[], hidden: ReadonlySet<string>, audience: Audience, claim: string, evidence?: ReadonlySet<string>): Draft {
   return {
-    audience, claim,
+    audience, claim, ...(evidence?.size ? { evidence: [...evidence] } : {}),
     items: regions.filter((r) => r.kind !== 'manual').map((r) => ({
       id: r.id, row: r.row, kind: r.kind,
       text: hidden.has(r.id) ? null

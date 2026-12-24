@@ -11,7 +11,6 @@ export interface Claim {
 const seen = (d: Draft) => d.items.filter((i) => i.text !== null)
 const covered = (d: Draft, ...kinds: DraftItem['kind'][]) => d.items.filter((i) => i.text === null && kinds.includes(i.kind))
 const rowText = (d: Draft, row: number) => seen(d).filter((i) => i.row === row).map((i) => i.text).join(' ')
-const cents = (t: string) => t.replace(/[^\d.]/g, '').replace(/^\./, '')
 const ids = (items: DraftItem[]) => items.map((i) => i.id)
 
 /** Support cannot look anything up without a reference, so it asks for one if the screenshot has one. */
@@ -28,37 +27,36 @@ function withReference(d: Draft, v: Verdict): Verdict {
   }
 }
 
-const CHARGE = /charg|paid|payment|debit|card|visa|master|billed|upi/i
+const CHARGE = /\b(?:charged|paid|payment|debited|debit|billed|card charge|upi transfer)\b/i
+const payment = (text: string) => CHARGE.test(text) && !/\b(?:subtotal|total|fee|refund|reversed|pending|failed|declined|unpaid|due)\b/i.test(text)
 
 function doubleCharge(d: Draft): Verdict {
   const groups = new Map<string, DraftItem[]>()
-  for (const i of seen(d)) if (i.kind === 'amount') groups.set(cents(i.text!), [...(groups.get(cents(i.text!)) ?? []), i])
-  const scored = [...groups.entries()].map(([value, items]) => {
-    const charged = items.filter((i) => CHARGE.test(rowText(d, i.row)))
-    return { value, items, charged }
-  }).sort((a, b) => b.charged.length - a.charged.length || b.items.length - a.items.length)
-  // Once any row is marked as a charge, a matching subtotal no longer counts as the second one.
-  const anyCharge = scored.some((g) => g.charged.length)
-  const best = scored[0]
-  const pair = best && (anyCharge ? best.charged : best.items)
+  for (const i of seen(d)) if (i.kind === 'amount' && payment(rowText(d, i.row))) {
+    const key = i.text!.toLowerCase().replace(/[\s,]/g, '')
+    const entries = groups.get(key) ?? []
+    if (!entries.some((entry) => entry.row === i.row)) groups.set(key, [...entries, i])
+  }
+  const pair = [...groups.values()].sort((a, b) => b.length - a.length)[0]
   if (pair && pair.length >= 2) {
     const labels = seen(d).filter((i) => pair.some((p) => p.row === i.row) && i.kind === 'text' && CHARGE.test(i.text!))
     return withReference(d, {
-      satisfied: true, say: `Two charges of ${pair[0]!.text}. That’s a double charge.`,
+      satisfied: true, say: `Two matching payment entries of ${pair[0]!.text} are visible.`,
       reliedOn: ids([...pair, ...labels]), needs: [],
     })
   }
   const missing = covered(d, 'amount')
   return withReference(d, {
     satisfied: false,
-    say: missing.length ? 'I can only see one of the charges, so I can no longer confirm a double charge.' : "I can't find two matching charges here.",
+    say: 'I can’t confirm this. I need two distinct payment entries with matching amounts.',
     reliedOn: ids(pair ?? []), needs: missing.map((i) => ({ id: i.id, why: 'it may be the second charge' })),
   })
 }
 
 function errorShown(d: Draft): Verdict {
   const errs = seen(d).filter((i) => i.kind === 'error')
-  if (errs.length) return { satisfied: true, say: `I can read the error: “${clip(errs[0]!.text!)}”`, reliedOn: ids(errs), needs: [] }
+  const details = seen(d).filter((i) => i.kind === 'text' && /\b(?:version|build|status \d{3}|at \w+\s*\()/i.test(i.text!))
+  if (errs.length) return { satisfied: true, say: `I can read the error: “${clip(errs[0]!.text!)}”`, reliedOn: ids([...errs, ...details]), needs: [] }
   const gone = covered(d, 'error')
   return { satisfied: false, say: 'I can’t see what went wrong.', reliedOn: [], needs: gone.map((i) => ({ id: i.id, why: 'it is the error itself' })) }
 }
@@ -73,16 +71,36 @@ function costSplit(d: Draft): Verdict {
   return { satisfied: false, say: 'I can’t see how much it came to.', reliedOn: [], needs: covered(d, 'amount').map((i) => ({ id: i.id, why: 'it may be the total' })) }
 }
 
-function lateDelivery(d: Draft): Verdict {
-  const clock = seen(d).filter((i) => i.kind === 'time' || i.kind === 'date')
-  if (clock.length >= 2) return withReference(d, { satisfied: true, say: `I can compare ${clock[0]!.text} with ${clock.at(-1)!.text}.`, reliedOn: ids([clock[0]!, clock.at(-1)!]), needs: [] })
-  return withReference(d, { satisfied: false, say: 'I need both the promised and the actual time.', reliedOn: ids(clock), needs: covered(d, 'time', 'date').map((i) => ({ id: i.id, why: 'to compare times' })) })
+function clockValue(text: string): number | undefined {
+  const parts = /^(\d{1,2})[:.](\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(text)
+  if (!parts) return
+  const hour = Number(parts[1]), minute = Number(parts[2]), second = Number(parts[3] ?? 0)
+  if (minute > 59 || second > 59 || (parts[4] ? hour < 1 || hour > 12 : hour > 23)) return
+  const h = parts[4] ? hour % 12 + (parts[4].toLowerCase() === 'pm' ? 12 : 0) : hour
+  return h * 3600 + minute * 60 + second
 }
 
-function whatWasSaid(d: Draft): Verdict {
-  const lines = seen(d).filter((i) => i.kind === 'text' && i.text!.split(' ').length >= 3)
-  if (lines.length) return { satisfied: true, say: 'The conversation still makes sense.', reliedOn: [], needs: [] }
-  return { satisfied: false, say: 'There is nothing left to read.', reliedOn: [], needs: covered(d, 'text').slice(0, 6).map((i) => ({ id: i.id, why: 'it is part of the message' })) }
+function lateDelivery(d: Draft): Verdict {
+  const times = seen(d).filter((i) => i.kind === 'time')
+  const promised = times.filter((i) => /\b(?:promised|expected|scheduled|due|estimated|eta)\b/i.test(rowText(d, i.row)))
+  const actual = times.filter((i) => /\b(?:delivered|arrived|actual)\b/i.test(rowText(d, i.row)))
+  const p = promised[0], a = actual[0]
+  const fail = (say: string): Verdict => ({
+    satisfied: false, say, reliedOn: [],
+    needs: covered(d, 'time', 'date').map((i) => ({ id: i.id, why: 'to compare the delivery times' })),
+  })
+  const unclear = 'I can’t confirm this. I need a labeled promised time and actual delivery time on the same day.'
+  if (!p || !a || promised.length !== 1 || actual.length !== 1 || p.row === a.row) return fail(unclear)
+  const start = clockValue(p.text!), end = clockValue(a.text!)
+  const dates = seen(d).filter((i) => i.kind === 'date')
+  if (start === undefined || end === undefined || new Set(dates.map((i) => i.text)).size > 1 || covered(d, 'date').length) return fail(unclear)
+  if (end <= start) return fail('I can’t confirm this. The delivery time is no later than the promised time.')
+  const evidence = seen(d).filter((i) => i.row === p.row || i.row === a.row || i.kind === 'date')
+  return withReference(d, { satisfied: true, say: `Delivered at ${a.text}, after the promised ${p.text}.`, reliedOn: ids(evidence), needs: [] })
+}
+
+function whatWasSaid(): Verdict {
+  return { satisfied: false, say: 'Choose Keep this visible, then tap the message you want to show.', reliedOn: [], needs: [] }
 }
 
 const clip = (s: string) => (s.length > 60 ? `${s.slice(0, 58)}…` : s)
@@ -107,13 +125,14 @@ export function judgeCustom(d: Draft): Verdict {
 }
 
 export function guessClaim(regions: Region[]): string {
+  if (regions.some((r) => /\b(?:promised|expected)\b/i.test(r.text)) && regions.some((r) => /\b(?:arrived|delivered)\b/i.test(r.text))) return 'late'
   if (regions.some((r) => r.kind === 'error')) return 'error'
   const amounts = regions.filter((r) => r.kind === 'amount')
   const rows = new Map(amounts.map((a) => [a.id, regions.filter((r) => r.row === a.row).map((r) => r.text).join(' ')]))
-  const charges = amounts.filter((a) => CHARGE.test(rows.get(a.id)!)).map((a) => cents(a.text))
+  const charges = amounts.filter((a) => payment(rows.get(a.id)!)).map((a) => a.text.trim())
   if (new Set(charges).size < charges.length) return 'double'
   return amounts.length >= 3 || amounts.some((a) => /total|each|owe/i.test(rows.get(a.id)!)) ? 'cost' : 'said'
 }
 
 export const guessAudience = (claimId: string): Audience =>
-  claimId === 'error' ? 'work' : claimId === 'double' || claimId === 'late' ? 'support' : 'friends'
+  claimId === 'error' ? 'work' : claimId === 'double' || claimId === 'late' ? 'support' : claimId === 'said' ? 'public' : 'friends'

@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Audience } from '../../shared/types.ts'
 import { CLAIMS } from '../lib/claims.ts'
 import { KIND_LABEL, toDraft } from '../lib/model.ts'
-import { renderShared, toBlob } from '../lib/render.ts'
+import { toBlob } from '../lib/render.ts'
 import { Recipient, Stranger, type Mood } from './Faces.tsx'
+import { DocumentEditor } from './DocumentEditor.tsx'
 import { Landing } from './Landing.tsx'
 import { Sheet } from './Sheet.tsx'
 import { OWN_WORDS, useShareCut } from './useShareCut.ts'
@@ -20,54 +21,71 @@ export function App() {
   const [note, setNote] = useState('')
   const [dropping, setDropping] = useState(false)
   const consent = useRef<HTMLDialogElement>(null)
+  const explanation = useRef<HTMLDialogElement>(null)
+  const [why, setWhy] = useState<string>()
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof s.evaluate>>>()
+  const [selecting, setSelecting] = useState(false)
+  const [tools, setTools] = useState(false)
+  const approved = toDraft(s.edit.regions, s.covered, s.audience, s.claim, s.edit.evidence)
 
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
+      if (document.querySelector("dialog[open]")) return
       const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith('image/'))
-      if (f) { e.preventDefault(); openFile(f) }
+      if (f) { e.preventDefault(); openFile(f, !!shot?.document) }
     }
     const over = (e: DragEvent) => { e.preventDefault(); setDropping(true) }
     const leave = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false) }
-    const drop = (e: DragEvent) => { e.preventDefault(); setDropping(false); const f = e.dataTransfer?.files[0]; if (f) openFile(f) }
+    const drop = (e: DragEvent) => { e.preventDefault(); setDropping(false); const f = e.dataTransfer?.files[0]; if (f) openFile(f, !!shot?.document) }
     addEventListener('paste', paste); addEventListener('dragover', over); addEventListener('dragleave', leave); addEventListener('drop', drop)
     return () => { removeEventListener('paste', paste); removeEventListener('dragover', over); removeEventListener('dragleave', leave); removeEventListener('drop', drop) }
-  }, [openFile])
-  useEffect(() => { setDrawing(false); setNote(''); setView(undefined); setFocus(undefined) }, [shot, s.claim, s.audience, s.useGemini])
-  useEffect(() => { setNote(''); setFocus(undefined) }, [s.edit])
+  }, [openFile, shot])
+  useEffect(() => { setDrawing(false); setSelecting(false); setTools(false); setNote(''); setView(undefined); setFocus(undefined) }, [shot, s.claim, s.audience, s.useGemini])
+  useEffect(() => { setNote(''); setFocus(undefined); setPreview(undefined); setWhy(undefined) }, [s.edit])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawing(false)
+      if (e.key === 'Escape') { setDrawing(false); setSelecting(false); setTools(false) }
+      if (s.asking || document.querySelector('dialog[open]')) return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'z' && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); s.stepBack() }
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [s.stepBack])
+  }, [s.stepBack, s.asking])
 
   const round = view !== undefined && view >= 0 ? s.rounds[view] : undefined
   const shown = round ?? s.answers
   const findings = view === -1 ? [] : shown?.findings ?? []
   const verdict = view === -1 ? undefined : shown?.verdict
   const hidden = view === -1 ? NONE : round ? round.hidden : s.covered
-  const proof = useMemo(() => new Set(verdict?.satisfied ? verdict.reliedOn : []), [verdict])
+  const proof = useMemo(() => new Set([...(verdict?.satisfied && !selecting ? verdict.reliedOn : []), ...s.edit.evidence]), [verdict, s.edit.evidence, selecting])
   const clues = useMemo(() => new Set(focus !== undefined ? findings[focus]?.clues : findings.flatMap((f) => f.clues)), [findings, focus])
   const byId = useMemo(() => new Map(s.edit.regions.map((r) => [r.id, r])), [s.edit.regions])
 
   const header = (
     <header>
       <button className="logo" onClick={s.close} aria-label="ShareCut, start over"><span aria-hidden="true">ShareCut</span><span aria-hidden="true">ShareCut</span></button>
-      {shot && <button className="quiet" onClick={s.close}>New screenshot</button>}
+      {shot && <button className="quiet" onClick={s.close}>{shot.document ? "New image" : "New screenshot"}</button>}
     </header>
   )
   const veil = dropping && <div className="veil" aria-hidden="true"><p>Drop it here</p></div>
 
   if (!shot) return <>{header}<Landing onFile={openFile} onSample={s.openSample} busy={s.reading} progress={s.progress} error={s.error} />{veil}</>
 
+  if (shot.document) return <>{header}<DocumentEditor shot={shot} />{veil}</>
+
   const waiting = !shown && !s.asking
   const rMood: Mood = s.asking ? 'busy' : !verdict ? 'idle' : verdict.satisfied ? 'good' : 'bad'
   const sMood: Mood = s.asking && !findings.length ? 'busy' : !shown ? 'idle' : findings.length ? 'good' : 'bad'
   const exposure = shown ? Math.min(1, findings.length / 5) : 0.5
 
-  const picture = () => renderShared(shot.image, s.edit.regions, s.covered)
+  const review = s.answers?.findings[0]
+  const visibleRisk = review && byId.get(review.clues[0]!)
+  const selectedRows = new Set(s.edit.regions.filter((r) => s.edit.evidence.has(r.id)).map((r) => r.row))
+  const selectedConflict = s.edit.regions.find((r) => selectedRows.has(r.row) && !s.covered.has(r.id) &&
+    ['link', 'secret', 'phone', 'address', 'email', 'account', 'card', 'name', 'username', 'ip', 'tracking', 'order'].includes(r.kind))
+  const check = s.check === 'failed' ? undefined : s.check
+  const checked = check && !check.leaked.length && !check.lost.length && s.answers?.verdict.satisfied
+  const picture = () => s.output!
   const copy = async () => {
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': toBlob(picture()) })])
@@ -86,10 +104,42 @@ export function App() {
   }
   const canShare = typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File([], 'x.png', { type: 'image/png' })] })
 
-  const checkLine = s.asking || !s.answers ? '' : !s.check ? 'Reading your copy back…'
-    : s.check.leaked.length ? `Something you covered can still be read elsewhere: ${KIND_LABEL[s.check.leaked[0]!.kind].toLowerCase()}. Look closely before you send it.`
-    : s.check.lost.length ? 'I had trouble rereading part of the proof. Zoom in and make sure it’s clear.'
-    : `Read back: ${s.covered.size} ${s.covered.size === 1 ? 'cover holds' : 'covers hold'}${s.answers.verdict.reliedOn.length ? ' and the proof is legible' : ''}.`
+  const exportPicture = (action: () => Promise<void>) => {
+    const issue = s.check === 'failed' ? 'The read-back failed.' : check?.leaked.length ? 'A covered value may still be visible.' :
+      check?.lost.length ? 'Some evidence could not be read back.' : !s.answers ? 'The reviewers have not checked this copy.' :
+      !check ? 'The read-back is still in progress.' : !s.answers.verdict.satisfied ? 'The Recipient could not confirm your point.' : ''
+    if (s.edit.keepOnly && !s.edit.evidence.size) {
+      setNote('Select at least one line before exporting.')
+      return
+    }
+    if (view !== undefined || selecting) {
+      setSelecting(false)
+      setView(undefined)
+      setNote('Review the final copy before exporting.')
+      return
+    }
+    if (issue || review || selectedConflict) {
+      const message = [issue, review?.claim, selectedConflict && 'Your selection includes private information.'].filter(Boolean).join(' ')
+      if (!window.confirm(message + ' Export this copy anyway?')) return
+    }
+    void action().catch(() => setNote('Could not export this image. Try again.'))
+  }
+  const showCover = (id: string) => {
+    setWhy(id)
+    setPreview(undefined)
+    explanation.current?.showModal()
+    void s.evaluate(s.restored(id)).then(setPreview)
+  }
+  const reason = s.rounds.flatMap((r) => r.moves.filter((m) => m.id === why && m.action === 'cover').map((move) => ({
+    move, clues: r.findings.find((f) => f.claim === move.why)?.clues ?? [],
+  }))).at(-1)
+  const whyRegion = why ? byId.get(why) : undefined
+  const checkLine = s.asking ? 'Checking your copy…' : !s.answers ? (s.useGemini ? 'Review the visible words and ask Gemini.' : 'Choose what to show.') :
+    s.check === 'failed' ? 'Read-back failed. Review the copy before sharing.' :
+    !check ? 'Reading your copy back…' :
+    check.leaked.length ? 'A covered value may still be visible elsewhere.' :
+    check.lost.length ? 'Some evidence could not be read back.' :
+    checked ? 'Read back: the evidence matches.' : 'This copy may not prove your point yet.'
 
   return (
     <>
@@ -118,10 +168,13 @@ export function App() {
           <div className="bubble" aria-live="polite">
             <h2>Recipient</h2>
             <p>{s.asking && !verdict ? 'Reading what’s left…' : verdict?.say ?? (view === -1 ? 'This is your original.' : !s.claim ? 'Tell me what it should show.' : 'Ready when you are.')}</p>
+            {selectedConflict && !s.asking && <div className="asks"><button onClick={() => s.hidePrivate(selectedConflict.id)}>
+              Hide {KIND_LABEL[selectedConflict.kind].toLowerCase()}<small>Your selection includes private information.</small>
+            </button></div>}
             {verdict && !verdict.satisfied && view === undefined && !s.asking && verdict.needs.length > 0 && (
               <div className="asks">
                 {verdict.needs.slice(0, 4).map((n) => byId.has(n.id) && (
-                  <button key={n.id} onClick={() => s.toggle(n.id)}>Uncover {KIND_LABEL[byId.get(n.id)!.kind].toLowerCase()}<small>{n.why}</small></button>
+                  <button key={n.id} onClick={() => showCover(n.id)}>Review {KIND_LABEL[byId.get(n.id)!.kind].toLowerCase()}<small>{n.why}</small></button>
                 ))}
               </div>
             )}
@@ -131,16 +184,25 @@ export function App() {
         <section className="middle" aria-label="Your screenshot">
           {s.rounds.length > 0 && (
             <nav className="tabs" aria-label="Steps">
-              <button aria-pressed={view === -1} onClick={() => setView(-1)}>Original</button>
+              <button aria-pressed={view === -1} onClick={() => { setSelecting(false); setView(-1) }}>Original</button>
               {s.rounds.slice(0, -1).map((_, i) => (
-                <button key={i} aria-pressed={view === i} onClick={() => setView(i)}>{i === 0 ? 'First pass' : `Round ${i + 1}`}</button>
+                <button key={i} aria-pressed={view === i} onClick={() => { setSelecting(false); setView(i) }}>{i === 0 ? 'First pass' : `Round ${i + 1}`}</button>
               ))}
-              <button aria-pressed={view === undefined} onClick={() => setView(undefined)}>{s.edited ? 'Your edit' : 'Final'}</button>
+              <button aria-pressed={view === undefined} onClick={() => { setSelecting(false); setView(undefined) }}>{s.edited ? 'Your edit' : 'Final'}</button>
             </nav>
           )}
-          <Sheet image={shot.image} regions={s.edit.regions} hidden={hidden} proof={proof} clues={clues}
-            drawing={drawing && view === undefined} readOnly={view !== undefined || s.asking} onToggle={s.toggle} onDraw={(b) => { s.drawCover(b); setDrawing(false) }} />
-          <p className="caption">{drawing ? 'Drag across anything you want to cover.' : view !== undefined ? 'You’re looking at an earlier step.' : 'Tap any words to cover or uncover them. The coloured marks aren’t in your copy.'}</p>
+          <div className="selection-tools">
+            <button aria-pressed={selecting} disabled={s.asking} onClick={() => {
+              setView(undefined); setDrawing(false); setSelecting(!selecting)
+            }}>{selecting ? "Done selecting" : "Keep this visible"}</button>
+            {(s.edit.keepOnly || s.edited) && <button disabled={s.asking} onClick={() => {
+              setSelecting(false); setView(undefined)
+              s.resetSelection()
+            }}>Reset selection</button>}
+          </div>
+          <Sheet keepOnly={!!s.edit.keepOnly && !selecting && view === undefined} selecting={selecting && view === undefined} image={s.edit.keepOnly && !selecting && view === undefined ? picture() : shot.image} regions={s.edit.regions} hidden={hidden} proof={proof} clues={clues}
+            drawing={drawing && view === undefined} readOnly={view !== undefined || s.asking} onToggle={(id) => selecting ? s.selectEvidence(id) : s.covered.has(id) ? showCover(id) : s.toggle(id)} onDraw={(b) => { s.drawCover(b); setDrawing(false) }} />
+          <p className="caption">{selecting ? 'Select lines on the original. Only your selection goes into the copy.' : drawing ? 'Drag across anything you want to cover.' : view !== undefined ? 'You’re looking at an earlier step.' : 'Tap words to cover them. Tap a cover to see why.'}</p>
         </section>
 
         <section className="side stranger" aria-label="Stranger">
@@ -149,7 +211,7 @@ export function App() {
             <h2>Stranger</h2>
             {s.asking && !shown && <p>Looking for a way in…</p>}
             {waiting && <p>{view === -1 ? 'If you sent this one, I’d have everything.' : 'Let’s see what you’ve left me.'}</p>}
-            {shown && view !== -1 && !findings.length && <><p>I’ve got nothing on you.</p><p className="aside">My best try, not a guarantee. Give it one last look.</p></>}
+            {shown && view !== -1 && !findings.length && <><p>I found no more clues.</p><p className="aside">Review the copy before you share it.</p></>}
             {findings.length > 0 && (
               <>
                 <p>{view === undefined && !s.asking && !s.edited ? 'I still have this, but your proof depends on it:' : 'Here’s what I can tell:'}</p>
@@ -180,27 +242,59 @@ export function App() {
         </section>
 
         <footer className="bar">
-          <p role="status" className={s.error || s.check?.leaked.length ? 'warn' : ''}>{s.error || note || (verdict && !verdict.satisfied && view === undefined && !s.asking ? 'This copy may not prove your point yet.' : checkLine)}</p>
+          <div className="status">
+            <p role="status" className={s.error || s.check === 'failed' || check?.leaked.length || check?.lost.length ? 'warn' : ''}>{s.error || note || checkLine}</p>
+            {(visibleRisk || selectedConflict) && !s.asking && <button className="risk" onClick={() => {
+              setView(undefined)
+              document.querySelector(selectedConflict ? '.recipient' : '.stranger')?.scrollIntoView({ block: 'start' })
+            }}>{KIND_LABEL[(selectedConflict ?? visibleRisk)!.kind]} still visible · Review</button>}
+          </div>
           <div>
-            <button onClick={s.stepBack} disabled={!s.canUndo}>Undo</button>
-            <button aria-pressed={drawing} disabled={s.asking} onClick={() => { setView(undefined); setDrawing(!drawing) }}>Draw<span className="long"> a cover</span></button>
-            <button onClick={() => void save()} disabled={s.asking}>Save</button>
-            {canShare && <button className="sharebtn" onClick={() => void share()} disabled={s.asking}>Share</button>}
-            <button className="primary" onClick={() => void copy()} disabled={s.asking}>Copy picture</button>
+            <button className="more" aria-expanded={tools} onClick={() => setTools(!tools)}>Tools</button>
+            <div className={tools ? 'actions open' : 'actions'} onClick={() => setTools(false)}>
+              <button onClick={s.stepBack} disabled={!s.canUndo || s.asking}>Undo</button>
+              <button aria-pressed={drawing} disabled={s.asking} onClick={() => { setView(undefined); setSelecting(false); setDrawing(!drawing) }}>Draw<span className="long"> a cover</span></button>
+              <button onClick={() => exportPicture(save)} disabled={s.asking}>Save</button>
+              {canShare && <button className="sharebtn" onClick={() => exportPicture(share)} disabled={s.asking}>Share</button>}
+            </div>
+            <button className="primary" onClick={() => exportPicture(copy)} disabled={s.asking}>Copy picture</button>
           </div>
         </footer>
       </main>
 
       <dialog ref={consent} aria-labelledby="consent-title">
         <h2 id="consent-title">Send these words to Gemini?</h2>
-        <p>Not the picture, and nothing under a cover. If the Recipient needs a reference number, it may be uncovered for a later check. Google may keep requests for a limited time to check for abuse.</p>
+        <p>Only the visible words below, the audience, your claim and region labels go to Gemini. New words require another review. Google may retain requests for abuse monitoring.</p>
+        <p className="brief-review">{FOR[approved.audience]} · {approved.claim}</p>
         <div className="words">
-          {toDraft(s.edit.regions, s.covered, s.audience, s.claim).items.map((i) => i.text === null ? <i key={i.id}>{KIND_LABEL[i.kind]}</i> : <span key={i.id}>{i.text}</span>)}
+          {approved.items.map((i) => i.text === null ? <i key={i.id}>{KIND_LABEL[i.kind]}</i> : <span key={i.id}>{i.text}</span>)}
         </div>
         <form method="dialog">
           <button>Not now</button>
-          <button className="primary" onClick={() => { setView(undefined); void s.start(s.edit) }}>Send and check</button>
+          <button className="primary" onClick={() => { setView(undefined); void s.start(s.edit, approved) }}>Send and check</button>
         </form>
+      </dialog>
+      <dialog ref={explanation} aria-labelledby="cover-title" onClose={() => setWhy(undefined)}>
+        <h2 id="cover-title">Why this cover?</h2>
+        {whyRegion && <>
+          <p><strong>{KIND_LABEL[whyRegion.kind]}</strong> {reason?.move.why ?? (whyRegion.kind === 'manual' ? 'You drew this cover.' :
+            s.edit.evidence.size ? 'Outside your selection.' : 'Covered for this audience or by your edit.')}</p>
+          {reason && reason.clues.length > 1 && <p>Other clues involved: {reason.clues.filter((id) => id !== why).map((id) => byId.get(id)?.text).join(' · ')}</p>}
+          <p><strong>Current copy</strong> {s.answers?.verdict.say ?? 'Awaiting review.'}</p>
+          <div className="preview">
+            <h3>Preview without this cover</h3>
+            <p>{whyRegion.text || 'Your drawn cover would be removed.'}</p>
+            {preview && <>
+              <p>{preview.verdict.say}</p>
+              {preview.findings.filter((f) => f.clues.includes(why!)).map((f, index) => <p key={index}>{f.claim}</p>)}
+            </>}
+            <small>Local preview. No words are sent to Gemini.</small>
+          </div>
+          <form method="dialog">
+            <button>Keep covered</button>
+            <button className="primary" disabled={!s.edit.hidden.has(whyRegion.id)} onClick={() => s.toggle(whyRegion.id)}>Uncover</button>
+          </form>
+        </>}
       </dialog>
       {veil}
     </>

@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } fr
 import { KIND_LABEL, type Box, type Region } from '../lib/model.ts'
 import { pad } from '../lib/render.ts'
 
-export function Sheet({ image, regions, hidden, proof, clues, drawing, readOnly, onToggle, onDraw }: {
+export function Sheet({ image, regions, hidden, proof, clues, drawing, selecting, keepOnly, readOnly, onToggle, onDraw }: {
+  selecting: boolean
+  keepOnly: boolean
   image: HTMLCanvasElement; regions: Region[]; hidden: ReadonlySet<string>; proof: ReadonlySet<string>; clues: ReadonlySet<string>
   drawing: boolean; readOnly: boolean; onToggle: (id: string) => void; onDraw: (box: Box) => void
 }) {
@@ -29,7 +31,7 @@ export function Sheet({ image, regions, hidden, proof, clues, drawing, readOnly,
 
   return (
     <div className="sheet" style={{ '--ratio': image.width / image.height } as CSSProperties}>
-      <div ref={frame} className={`frame ${drawing ? 'drawing' : ''}`}
+      <div ref={frame} className={`frame ${keepOnly ? 'kept-only' : ''} ${drawing ? 'drawing' : ''} ${selecting ? 'picking' : ''}`}
         onPointerDown={(e) => {
           if (!drawing) return
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -47,11 +49,11 @@ export function Sheet({ image, regions, hidden, proof, clues, drawing, readOnly,
         {regions.map((r) => {
           const covered = hidden.has(r.id)
           return (
-            <button key={r.id} type="button" disabled={drawing || readOnly}
-              className={`region ${covered ? 'tape' : ''} ${!covered && proof.has(r.id) ? 'proof' : ''} ${!covered && clues.has(r.id) ? 'clue' : ''}`}
-              style={place(pad(r))} aria-pressed={covered}
-              aria-label={`${KIND_LABEL[r.kind]}, ${covered ? 'covered. Uncover' : `visible: ${r.text}. Cover`}`}
-              title={`${KIND_LABEL[r.kind]}: ${covered ? 'tap to uncover' : 'tap to cover'}`}
+            <button key={r.id} type="button" disabled={drawing || readOnly || (selecting && ['manual', 'picture'].includes(r.kind))}
+              className={`region ${r.kind === 'manual' ? 'manual' : ''} ${covered ? 'tape' : ''} ${!covered && proof.has(r.id) ? 'proof' : ''} ${!covered && clues.has(r.id) ? 'clue' : ''}`}
+              style={place(pad(r))} aria-pressed={selecting ? proof.has(r.id) : covered}
+              aria-label={`${KIND_LABEL[r.kind]}, ${selecting ? (proof.has(r.id) ? 'selected ' + r.text + '. Remove' : 'select ' + r.text) : covered ? 'covered. Why this cover?' : `visible: ${r.text}. Cover`}`}
+              title={`${KIND_LABEL[r.kind]}: ${selecting ? 'select this line' : covered ? 'why this cover?' : 'tap to cover'}`}
               onClick={() => onToggle(r.id)} />
           )
         })}

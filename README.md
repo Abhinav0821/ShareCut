@@ -6,7 +6,9 @@
 
 Paste a screenshot, say who it is for and what it should show, and get a copy that still makes your point without giving you away.
 
-![ShareCut after both referees have finished](docs/final.png)
+**Keep this visible** lets you pick the lines to share in a chat, email, post, schedule or error report. Tap a cover to see the reason and preview the effect of restoring it locally. For an ID or document image, choose **ID & Documents** on the home screen.
+
+In document mode, the browser reads text, checks for QR codes and barcodes, and builds a new PNG from only the selected text. No original pixels are copied. The Aadhaar, PAN and passport presets recognize common fields, with a generic option for other documents. Review the selected text against the original before saving. This is a sharing copy, not a credential or a substitute for official verification.
 
 ## The problem
 
@@ -40,7 +42,7 @@ If the proof itself is revealing, such as an order number support needs, ShareCu
 | | On this device (default) | Gemini |
 |---|---|---|
 | Referees | Rules for how scraps combine into facts | Two separate Gemini 3.8 Flash prompts with structured output. The Stranger also gets the on-device rules |
-| Sent off the device | Nothing | Visible words only, after you review them |
+| Sent off the device | Nothing | Reviewed visible words, region labels, audience, claim and selected IDs |
 | Needs a key | No | Yes, on the server |
 | Good at | Common receipts, errors and chats | Unusual wording, claims in your own words |
 
@@ -57,7 +59,7 @@ With Gemini, requests go to Google through the paid API tier, whose terms say co
 
 ## Results
 
-40 synthetic screenshots. Every miss is listed in [eval/RESULTS.md](eval/RESULTS.md) (on-device) and [eval/RESULTS-GEMINI.md](eval/RESULTS-GEMINI.md).
+The earlier benchmark covers 40 synthetic screenshots from the receipt, delivery, chat, banking and error flows. It predates document mode and the latest verification changes. Every miss is listed in [eval/RESULTS.md](eval/RESULTS.md) (on-device) and [eval/RESULTS-GEMINI.md](eval/RESULTS-GEMINI.md).
 
 | | Identifiers hidden | Indirect clues hidden | Proof kept |
 |---|---|---|---|
@@ -107,4 +109,4 @@ eval        benchmark
 tests       tests
 ```
 
-Built with React, Vite, Hono, Tesseract.js and the Google Gen AI SDK. The code was written with help from Claude Code.
+Built with React, Vite, Hono, Tesseract.js, ZXing and the Google Gen AI SDK. The code was written with help from Claude Code.

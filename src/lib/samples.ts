@@ -91,16 +91,35 @@ export const SAMPLES: Sample[] = [
       card(c, 32, 660, 640, 150, '#ffffff', 24)
       card(c, 188, 840, 560, 150, '#cfe8ff', 24)
     }, [
-      { t: 'Cabin weekend', x: 40, y: 74, size: 34, bold: true },
+      { t: 'Weekend meetup', x: 40, y: 74, size: 34, bold: true },
       { t: 'Omar', x: 60, y: 204, size: 24, bold: true, color: '#8a3b12' },
-      { t: 'Cabin came to $480.00 total', x: 60, y: 248 }, { t: '7:14 PM', x: 60, y: 288, size: 21, color: grey },
+      { t: 'The meetup moved to 7 PM.', x: 60, y: 248 }, { t: '7:14 PM', x: 60, y: 288, size: 21, color: grey },
       { t: 'Priya', x: 60, y: 384, size: 24, bold: true, color: '#1b5e8c' },
-      { t: 'So $120.00 each between four', x: 60, y: 428 }, { t: '7:16 PM', x: 60, y: 468, size: 21, color: grey },
-      { t: 'Sending mine tonight', x: 216, y: 570 }, { t: '7:20 PM', x: 216, y: 610, size: 21, color: grey },
+      { t: 'Use the gate by my apartment.', x: 60, y: 428 }, { t: '7:16 PM', x: 60, y: 468, size: 21, color: grey },
+      { t: 'See you there!', x: 216, y: 570 }, { t: '7:20 PM', x: 216, y: 610, size: 21, color: grey },
       { t: 'Omar', x: 60, y: 704, size: 24, bold: true, color: '#8a3b12' },
       { t: 'My number is (415) 555-0178', x: 60, y: 748 }, { t: '7:21 PM', x: 60, y: 788, size: 21, color: grey },
-      { t: 'Door code is 7734 at the cabin', x: 216, y: 890 }, { t: 'We go every Friday anyway', x: 216, y: 930 },
+      { t: 'Door code is 7734', x: 216, y: 890 }, { t: 'We meet every Friday anyway', x: 216, y: 930 },
       { t: '7:25 PM', x: 216, y: 970, size: 21, color: grey },
     ]),
   },
 ]
+
+export async function documentSample() {
+  const { BarcodeFormat, QRCodeWriter } = await import('@zxing/library')
+  const code = new QRCodeWriter().encode('SAMPLE ONLY', BarcodeFormat.QR_CODE, 180, 180, new Map())
+  return paint(420, '#ffffff', (ctx) => {
+    ctx.fillStyle = '#22142a'
+    for (let y = 0; y < code.getHeight(); y++) {
+      for (let x = 0; x < code.getWidth(); x++) {
+        if (code.get(x, y)) ctx.fillRect(552 + x, 130 + y, 1, 1)
+      }
+    }
+  }, [
+    { t: 'SAMPLE — Aadhaar demo', x: 36, y: 60, bold: true, size: 32 },
+    { t: 'Name: Maya Fernandes', x: 36, y: 145 },
+    { t: 'Date of birth: 12 May 1998', x: 36, y: 202 },
+    { t: 'Address: 48 Juniper Lane', x: 36, y: 262 },
+    { t: 'XXXX XXXX 4821', x: 36, y: 350, bold: true, size: 36 },
+  ])
+}

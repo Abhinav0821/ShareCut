@@ -9,6 +9,9 @@ const MONEY = /(?:[$€£¥₹]|(?:rs|inr|usd|eur|gbp)\.?)\s?-?\d[\d,]*(?:\.\d{1
 /** Ordered: the first pattern to claim a stretch of text wins. */
 const PATTERNS: [Kind, RegExp][] = [
   ['secret', SECRET],
+  ['secret', /\b(?:door|entry|access|gate)\s+code\s*(?:is|[:=])?\s*\d{3,}\b/i],
+  ['secret', /\b[A-Z]{5}\d{4}[A-Z]\b/i],
+  ['secret', /\b(?:passport|document|identity)\s*(?:no\.?|number|#|id)?\s*[:#]?\s*[A-Z0-9-]*\d{4,}[A-Z0-9-]*\b/i],
   ['secret', /(?:password|passcode|otp|pin|api[_ ]?key|token|secret)\s?(?:is|[:=])\s?\S+/i],
   ['email', EMAIL],
   ['username', /(?:\/Users\/|\/home\/|C:\\Users\\)[^\s/\\]+\S*/i],

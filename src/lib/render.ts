@@ -8,16 +8,27 @@ export const pad = (r: Region) => {
 }
 
 /** Paints opaque covers into a fresh bitmap. Re-encoding also drops EXIF, GPS and any other metadata. */
-export function renderShared(image: HTMLCanvasElement, regions: Region[], hidden: ReadonlySet<string>): HTMLCanvasElement {
+export function renderShared(image: HTMLCanvasElement, regions: Region[], hidden: ReadonlySet<string>, onlyVisible = false): HTMLCanvasElement {
   const out = document.createElement('canvas')
   out.width = image.width
   out.height = image.height
   const ctx = out.getContext('2d')!
-  ctx.drawImage(image, 0, 0)
   ctx.fillStyle = '#1b1220'
+  if (onlyVisible) {
+    // A keep-only export must also exclude pixels the OCR never recognized.
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, out.width, out.height)
+    for (const r of regions) {
+      if (hidden.has(r.id) || r.kind === 'manual') continue
+      const { x, y, w, h } = r.box
+      ctx.drawImage(image, x, y, w, h, x, y, w, h)
+    }
+  } else {
+    ctx.drawImage(image, 0, 0)
+  }
   for (const r of regions) {
     if (!hidden.has(r.id)) continue
-    const b = pad(r)
+    const b = onlyVisible ? r.box : pad(r)
     ctx.fillRect(Math.floor(b.x), Math.floor(b.y), Math.ceil(b.w) + 1, Math.ceil(b.h) + 1)
   }
   return out
@@ -43,13 +54,21 @@ export function compareExport(after: Segment[], regions: Region[], hidden: Reado
   for (const s of after) rows.set(s.row, (rows.get(s.row) ?? '') + norm(s.words.map((w) => w.text).join('')))
   const legible = [...rows.values()]
   const words = after.flatMap((s) => s.words)
-  const at = (r: Region) => norm(words.filter((w) => {
+  const at = (r: Region) => words.filter((w) => {
     const cx = w.box.x + w.box.w / 2, cy = w.box.y + w.box.h / 2
     return cx > r.box.x - 4 && cx < r.box.x + r.box.w + 4 && cy > r.box.y - 4 && cy < r.box.y + r.box.h + 4
-  }).map((w) => w.text).join(''))
+  }).map((w) => w.text).join(' ')
+  const matches = (r: Region) => {
+    const value = at(r)
+    if (r.kind === 'amount' || r.kind === 'date' || r.kind === 'time') {
+      const clean = (s: string) => s.toLowerCase().replace(/\s/g, '')
+      return clean(value) === clean(r.text)
+    }
+    return !!norm(r.text) && norm(value) === norm(r.text)
+  }
   return {
     leaked: regions.filter((r) => hidden.has(r.id) && TELLING.has(r.kind) && norm(r.text).length >= 4 && legible.some((t) => t.includes(norm(r.text)))),
-    lost: regions.filter((r) => evidence.includes(r.id) && !hidden.has(r.id) && !at(r)),
+    lost: regions.filter((r) => evidence.includes(r.id) && (hidden.has(r.id) || !matches(r))),
   }
 }
 

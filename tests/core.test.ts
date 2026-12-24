@@ -129,3 +129,79 @@ describe('export check', () => {
     expect(compareExport([], regions, new Set([phone.id]), [regions.at(-1)!.id])).toMatchObject({ leaked: [], lost: [regions.at(-1)] })
   })
 })
+
+describe('evidence and privacy regressions', () => {
+  it.each([
+    ['I was charged twice', ['Subtotal | $12.00', 'Total | $12.00']],
+    ['I was charged twice', ['Paid $12.00 | $12.00']],
+    ['I was charged twice', ['Card charged | $12.00', 'Payment pending | $12.00']],
+    ['it arrived late', ['Promised | 8:00 PM', 'Delivered | 7:30 PM']],
+    ['it arrived late', ['Sent | 8:00 PM', 'Delivered | 9:30 PM']],
+  ] as const)('does not confirm %s from ambiguous entries', async (claim, rows) => {
+    const regions = detect(screen(...rows))
+    const result = await deviceEngine.judge(toDraft(regions, new Set(), 'public', claim))
+    expect(result.satisfied).toBe(false)
+  })
+
+  it('keeps both labeled times for a late delivery', async () => {
+    const regions = detect(screen('Promised | 8:00 PM', 'Delivered | 9:30 PM'))
+    const result = await negotiate({ regions, audience: 'public', claim: 'it arrived late', engine: deviceEngine })
+    expect(result.verdict.satisfied).toBe(true)
+    expect(result.verdict.reliedOn).toHaveLength(4)
+  })
+
+  it('checks selected message evidence even when unrelated text remains', async () => {
+    const regions = detect(screen('Please meet at the library', 'This is another message'))
+    const selected = new Set([regions[0]!.id])
+    const check = (mask: Set<string>) => deviceEngine.judge(toDraft(regions, mask, 'public', 'what was said', selected))
+    expect((await check(new Set())).satisfied).toBe(true)
+    expect((await check(selected)).satisfied).toBe(false)
+  })
+
+  it.each([['$12.00', '$13.00'], ['2026-12-27', '2026-12-28'], ['8:00 PM', '8:00 AM']])('rejects changed field %s', (before, after) => {
+    const regions = detect(screen(before))
+    expect(compareExport(screen(after), regions, new Set(), [regions[0]!.id]).lost).toHaveLength(1)
+  })
+
+  it('keeps a Gemini request for more information out of all subsequent probes', async () => {
+    const regions = detect(screen('Order HNC-48213', 'Elm Street branch'))
+    const ref = regions.find((r) => r.kind === 'order')!
+    const drafts: Draft[] = []
+    const engine: Engine = {
+      name: 'gemini',
+      attack: async (d) => { drafts.push(d); return [] },
+      judge: async (d) => {
+        drafts.push(d)
+        return { satisfied: false, say: 'Missing reference', reliedOn: [], needs: [{ id: ref.id, why: 'to look it up' }] }
+      },
+    }
+    const result = await run(regions, 'public', { engine })
+    expect(result.requests[0]?.id).toBe(ref.id)
+    expect(JSON.stringify(drafts)).not.toContain(ref.text)
+  })
+
+  it('rejects unapproved words before sending a Gemini request', async () => {
+    const { approvedEngine } = await import('../src/lib/engine.ts')
+    const regions = detect(screen('Order HNC-48213'))
+    const draft = (mask: Set<string>) => toDraft(regions, mask, 'public', 'what was said')
+    const engine = approvedEngine(draft(firstPass(regions, 'public')))
+    expect(() => engine.attack(draft(new Set()))).toThrow(/Review/)
+  })
+
+  it('hides even partial hand-drawn overlaps in consent and negotiation', async () => {
+    const { effective } = await import('../src/ui/useShareCut.ts')
+    const regions = detect(screen('Private note about my home'))
+    const first = regions[0]!
+    const manual: Region = { id: 'm1', kind: 'manual', row: 5000, box: { ...first.box, w: 8 }, text: '' }
+    const mask = effective({ regions: [...regions, manual], hidden: new Set([manual.id]) })
+    expect(mask.has(first.id)).toBe(true)
+    expect(toDraft(regions, mask, 'public', 'what was said').items[0]?.text).toBeNull()
+  })
+
+  it('offers only a partial ID and omits machine-readable lines', async () => {
+    const { documentFields } = await import('../src/lib/documents.ts')
+    const fields = documentFields(screen('1234 5678 9012', 'P<UTOEXAMPLE<<NAME<<<<<<'), 'Aadhaar')
+    expect(fields.map((f) => f.text)).toEqual(['Aadhaar ending in 9012'])
+    expect(documentFields(screen('PAN AAAAA1234A'), 'PAN card')[0]?.text).toBe('PAN ending in 234A')
+  })
+})

@@ -12,10 +12,40 @@ export interface Engine {
 export const deviceEngine: Engine = {
   name: 'device',
   attack: async (d) => localStranger(d),
-  judge: async (d) => (CLAIMS.find((c) => c.label === d.claim)?.judge ?? judgeCustom)(d),
+  judge: async (d) => {
+    const verdict = (CLAIMS.find((c) => c.label === d.claim)?.judge ?? judgeCustom)(d)
+    if (!d.evidence?.length) return verdict
+    const missing = d.evidence.filter((id) => !d.items.some((item) => item.id === id && item.text !== null))
+    if (missing.length) return {
+      satisfied: false, say: 'Part of your selection is covered.', reliedOn: d.evidence,
+      needs: missing.map((id) => ({ id, why: 'you selected it as evidence' })),
+    }
+    if (d.claim === 'what was said') return {
+      satisfied: true, say: 'Your selected words are visible. Check that they include enough context.',
+      reliedOn: d.evidence, needs: [],
+    }
+    return { ...verdict, reliedOn: [...new Set([...verdict.reliedOn, ...d.evidence])] }
+  },
 }
 
 export class RefereeError extends Error {}
+
+/** Every probe must be a subset of the exact draft the user reviewed. */
+export function approvedEngine(approved: Draft): Engine {
+  const allowed = new Map(approved.items.map((item) => [item.id, item.text]))
+  const verify = (draft: Draft) => {
+    if (draft.audience !== approved.audience || draft.claim !== approved.claim ||
+        draft.items.some((item) => item.text !== null && item.text !== allowed.get(item.id))) {
+      throw new RefereeError('The visible words changed. Review them before asking Gemini again.')
+    }
+    return draft
+  }
+  return {
+    name: 'gemini',
+    attack: (draft, signal) => geminiEngine.attack(verify(draft), signal),
+    judge: (draft, signal) => geminiEngine.judge(verify(draft), signal),
+  }
+}
 
 async function ask<T>(path: string, draft: Draft, signal?: AbortSignal): Promise<T> {
   let res: Response

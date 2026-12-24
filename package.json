@@ -20,6 +20,7 @@
     "@google/genai": "^3.12.0",
     "@hono/node-server": "^2.1.13",
     "@tesseract.js-data/eng": "^1.0.0",
+    "@zxing/library": "^0.21.3",
     "hono": "^5.0.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

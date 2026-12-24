@@ -23,6 +23,7 @@ export interface DraftItem {
 export interface Draft {
   audience: Audience
   claim: string
+  evidence?: string[]
   items: DraftItem[]
 }
 

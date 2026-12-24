@@ -52,28 +52,37 @@ export async function negotiate(opts: {
   /** Regions the user has decided about by hand. The referees must not override them. */
   locked?: ReadonlySet<string>
   start?: ReadonlySet<string>
+  evidence?: ReadonlySet<string>
   signal?: AbortSignal
   onRound?: (round: Round) => void
 }): Promise<Outcome> {
   const { regions, audience, claim, engine, signal, onRound } = opts
-  const locked = opts.locked ?? new Set<string>()
+  const locked = new Set([...(opts.locked ?? []), ...(opts.evidence ?? [])])
   const byId = new Map(regions.map((r) => [r.id, r]))
   let hidden = new Set(opts.start ?? firstPass(regions, audience))
   const strangerCovered = new Set<string>()
   const rounds: Round[] = []
   const requests = new Map<string, string>()
 
+  const draft = (mask: ReadonlySet<string>) => toDraft(regions, mask, audience, claim, opts.evidence)
   const attack = async (h: ReadonlySet<string>) =>
-    relevant(await engine.attack(toDraft(regions, h, audience, claim), signal), audience, (id) => byId.has(id) && !h.has(id))
+    relevant(await engine.attack(draft(h), signal), audience, (id) => byId.has(id) && !h.has(id))
 
   for (let n = 0; n < MAX_ROUNDS; n++) {
     const at = hidden
-    const [findings, raw] = await Promise.all([attack(at), engine.judge(toDraft(regions, at, audience, claim), signal)])
+    const [findings, raw] = await Promise.all([attack(at), engine.judge(draft(at), signal)])
     signal?.throwIfAborted()
     const verdict: Verdict = {
       ...raw,
       reliedOn: raw.reliedOn.filter((id) => byId.has(id) && !at.has(id)),
       needs: raw.needs.filter((x) => at.has(x.id) && byId.has(x.id)),
+    }
+    if (opts.evidence?.size) {
+      verdict.reliedOn = [...new Set([...verdict.reliedOn, ...opts.evidence])]
+      if ([...opts.evidence].some((id) => at.has(id))) {
+        verdict.satisfied = false
+        verdict.say = 'Part of your selection is covered.'
+      }
     }
     const moves: Move[] = []
     const next = new Set(at)
@@ -81,7 +90,7 @@ export async function negotiate(opts: {
 
     for (const { id, why } of verdict.satisfied ? [] : verdict.needs) {
       const r = byId.get(id)!
-      if (GUARDED.has(r.kind) || locked.has(id)) { requests.set(id, why); continue }
+      if (engine.name === 'gemini' || GUARDED.has(r.kind) || locked.has(id)) { requests.set(id, why); continue }
       next.delete(id)
       needed.add(id)
       moves.push({ id, action: 'uncover', why: `Recipient needs the ${KIND_LABEL[r.kind].toLowerCase()} ${why}` })
@@ -104,14 +113,19 @@ export async function negotiate(opts: {
   let last = rounds.at(-1)!
   // Minimality: hand back any Stranger cut that turned out to be unnecessary.
   let restored = false
-  const base = last.findings.length
+  let remaining = last.findings
   for (const id of [...strangerCovered].filter((x) => hidden.has(x)).slice(0, engine.name === 'device' ? 40 : 2)) {
     const without = new Set(hidden)
     without.delete(id)
-    if ((await attack(without)).length <= base) { hidden = without; restored = true }
+    const after = await attack(without)
+    if (after.every((finding) => survives(finding, remaining))) {
+      remaining = after
+      hidden = without
+      restored = true
+    }
   }
   if (restored) {
-    last = { ...last, hidden, moves: [] }
+    last = { ...last, hidden, findings: remaining, moves: [] }
     rounds[rounds.length - 1] = last
   }
   return {

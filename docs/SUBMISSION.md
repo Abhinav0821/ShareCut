@@ -14,6 +14,10 @@ Support asks for a screenshot. You hide your name and address, and send it. The 
 
 You paste a screenshot, then say who it's for and what it should show. ShareCut hides the obvious identifiers on your device and puts the result in front of two referees. The Stranger tries to work out who you are. The Recipient checks that the copy still proves your claim. ShareCut negotiates between them and looks for the fewest cuts that satisfy both.
 
+For a group chat, choose Keep this visible and tap the message announcing the new meetup time. The rest of the screenshot is covered. Tap a cover to preview what someone could learn if you removed it.
+
+In ID & Documents mode, choose the fields you need from an Aadhaar, PAN, passport or other document image. ShareCut builds a text-only sharing copy locally and checks the selected fields before export. The original image, portrait, signature and QR code stay out of that copy.
+
 Cover one of the two charges by hand and the Recipient objects at once. Switch from "official support" to "everyone online" and the order number disappears, because the public doesn't need it.
 
 ## Who it's for
@@ -30,7 +34,7 @@ Anyone who sends screenshots to support, colleagues, friends or the internet. Th
 
 ## Results
 
-On 40 synthetic screenshots, the Gemini referees hid 100% of direct identifiers and 84% of indirect clues, and kept 71 of 72 pieces of proof. The free on-device referees hid 99% and 69%, and kept all 72. A format matcher we wrote for comparison hid 47% and 0%. We made the test set ourselves, so this shows the mechanism works, not how it performs on every real screenshot. All misses are listed in the repository.
+In our earlier benchmark on 40 synthetic screenshots, the Gemini referees hid 100% of direct identifiers and 84% of indirect clues, and kept 71 of 72 pieces of proof. The free on-device referees hid 99% and 69%, and kept all 72. A format matcher we wrote for comparison hid 47% and 0%. We made the test set ourselves, so this shows the mechanism works, not how it performs on every real screenshot. All misses are listed in the repository. These results predate the document mode and updated verification checks.
 
 ## Challenges
 
@@ -39,8 +43,8 @@ On 40 synthetic screenshots, the Gemini referees hid 100% of direct identifiers 
 
 ## What's next
 
-More languages, photographed documents, better handling of faces, and a benchmark built from other people's screenshots.
+More languages, multi-page PDFs, better handling of faces, and a benchmark built from other people's screenshots.
 
 ## Built with
 
-React, TypeScript, Vite, Hono, Tesseract.js, Gemini API
+React, TypeScript, Vite, Hono, Tesseract.js, ZXing, Gemini API
