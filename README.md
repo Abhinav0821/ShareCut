@@ -76,7 +76,7 @@ npm run build
 npm start          # http://localhost:8787
 ```
 
-To turn on the Gemini referees, copy `.env.example` to `.env` and set `GEMINI_API_KEY`. `DAILY_BUDGET_USD` and `TOTAL_BUDGET_USD` stop the server from asking Gemini once either is spent; the on-device referees keep working. The counter restarts if the host wipes the disk, so set a spend cap with Google too.
+To turn on the Gemini referees, copy `.env.example` to `.env` and set `GEMINI_API_KEY`. `DAILY_BUDGET_USD` and `TOTAL_BUDGET_USD` stop the server from asking Gemini once either is spent; the on-device referees keep working. If one Gemini model stalls, the server moves to the next in `SHARECUT_MODELS`. The counter restarts if the host wipes the disk, so set a spend cap with Google too.
 
 ```sh
 npm run dev        # live reload

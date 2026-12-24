@@ -1,8 +1,8 @@
-import { FinishReason, GoogleGenAI, ThinkingLevel } from '@google/genai'
+import { ApiError, FinishReason, GoogleGenAI, ThinkingLevel } from '@google/genai'
 import { z } from 'zod'
 import { FindingsSchema, VerdictSchema } from '../shared/schema.ts'
 import type { Draft, Finding, Verdict } from '../shared/types.ts'
-import type { Budget } from './budget.ts'
+import { BudgetSpent, priceOf, type Budget, type Usage } from './budget.ts'
 
 export class NoAnswer extends Error {}
 
@@ -39,15 +39,31 @@ export interface Agents {
 
 /** One run makes several calls, so a momentary 429 or 503 is retried rather than ending the run. */
 export const createGemini = (apiKey: string, baseUrl?: string) =>
-  new GoogleGenAI({ apiKey, httpOptions: { ...(baseUrl && { baseUrl }), retryOptions: { attempts: 4 } } })
+  new GoogleGenAI({ apiKey, httpOptions: { ...(baseUrl && { baseUrl }), retryOptions: { attempts: 2 } } })
 
-export function geminiAgents(client: GoogleGenAI, model: string, budget: Budget): Agents {
-  async function ask<S extends z.ZodType>(system: string, schema: S, content: string, signal: AbortSignal): Promise<z.infer<S>> {
-    const settle = budget.reserve()
-    let usage: { input: number; output: number } | undefined
+/** The SDK does not always stop when its signal fires, so the wait is cut off here as well. */
+function withDeadline<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  return new Promise<T>((ok, no) => {
+    const stop = () => no(signal.reason)
+    if (signal.aborted) stop()
+    signal.addEventListener('abort', stop, { once: true })
+    work.then(ok, no).finally(() => signal.removeEventListener('abort', stop))
+  })
+}
+
+/** How long a model that stalled or was overloaded is skipped. */
+const REST_MS = 2 * 60_000
+
+/** Models are tried in order. If one stalls, is overloaded or gives no usable answer, the next one is asked. */
+export function geminiAgents(client: GoogleGenAI, models: string[], budget: Budget, attemptMs = 10_000): Agents {
+  const resting = new Map<string, number>()
+
+  async function once<S extends z.ZodType>(model: string, system: string, schema: S, content: string, signal: AbortSignal): Promise<z.infer<S>> {
+    const settle = budget.reserve(priceOf(model))
+    let usage: Usage | undefined
     try {
       // generateContent is stateless: nothing is kept as a conversation on Google's side.
-      const res = await client.models.generateContent({
+      const res = await withDeadline(signal, client.models.generateContent({
         model,
         contents: content,
         config: {
@@ -58,7 +74,7 @@ export function geminiAgents(client: GoogleGenAI, model: string, budget: Budget)
           maxOutputTokens: 6000,
           abortSignal: signal,
         },
-      })
+      }))
       const u = res.usageMetadata
       if (u) usage = { input: u.promptTokenCount ?? 0, output: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) }
       const reason = res.candidates?.[0]?.finishReason
@@ -69,6 +85,22 @@ export function geminiAgents(client: GoogleGenAI, model: string, budget: Budget)
       if (!parsed.success) throw new NoAnswer('wrong shape')
       return parsed.data
     } finally { settle(usage) }
+  }
+
+  async function ask<S extends z.ZodType>(system: string, schema: S, content: string, signal: AbortSignal): Promise<z.infer<S>> {
+    const awake = models.filter((m) => (resting.get(m) ?? 0) <= Date.now())
+    let last: unknown
+    for (const model of awake.length ? awake : models) {
+      try {
+        return await once(model, system, schema, content, AbortSignal.any([signal, AbortSignal.timeout(attemptMs)]))
+      } catch (e) {
+        const fatal = e instanceof BudgetSpent || (e instanceof ApiError && [400, 401, 403].includes(e.status))
+        if (fatal || signal.aborted) throw e
+        if (!(e instanceof NoAnswer)) resting.set(model, Date.now() + REST_MS)
+        last = e
+      }
+    }
+    throw last
   }
   const rows = (d: Draft) => JSON.stringify(d.items)
 

@@ -52,11 +52,13 @@ describe('api', () => {
 
 /** The real SDK against a local stand-in for the Gemini API. */
 describe('gemini agents', () => {
-  let reply: object, sent: any, busy = 0
+  let reply: object, sent: any, busy = 0, stalled = false, asked: string[] = []
   const server = createServer((req, res) => {
     let body = ''
     req.on('data', (d) => (body += d)).on('end', () => {
       sent = JSON.parse(body)
+      asked.push(/models\/([\w.-]+):/.exec(req.url!)![1]!)
+      if (stalled && asked.at(-1) === 'gemini-3.8-flash') return // never answers
       if (busy-- > 0) return void res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":{"code":503,"message":"busy"}}')
       res.setHeader('content-type', 'application/json').end(JSON.stringify(reply))
     })
@@ -66,11 +68,11 @@ describe('gemini agents', () => {
     usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 100, thoughtsTokenCount: 100 },
   })
   let agents: Agents
-  const budget = createBudget({ price: { input: 1, output: 10 }, daily: 1, total: 1 })
+  const budget = createBudget({ daily: 1, total: 1 })
   beforeAll(async () => {
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    agents = geminiAgents(createGemini('test', baseUrl), 'gemini-3.5-flash-lite', budget)
+    agents = geminiAgents(createGemini('test', baseUrl), ['gemini-3.8-flash', 'gemini-3.5-flash-lite'], budget, 1500)
   })
   afterAll(() => { server.close() })
   const s = AbortSignal.timeout(5000)
@@ -81,7 +83,7 @@ describe('gemini agents', () => {
     ] })
     expect((await agents.stranger(draft as never, s)).findings).toEqual([{ category: 'identity', claim: 'a', confidence: 1, clues: ['r0'] }])
     expect(sent.generationConfig).toMatchObject({ responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'LOW' } })
-    expect(budget.spent().total).toBeCloseTo(0.003)
+    expect(budget.spent().total).toBeCloseTo(0.003, 5)
   })
   it('lets the recipient ask only for covered regions', async () => {
     reply = message({ satisfied: false, say: 'x', reliedOn: ['r1'], needs: [{ id: 'r0', why: 'a' }, { id: 'r1', why: 'b' }] })
@@ -92,6 +94,15 @@ describe('gemini agents', () => {
     busy = 1
     expect(await agents.stranger(draft as never, AbortSignal.timeout(9000))).toEqual({ findings: [] })
   }, 10_000)
+  it('moves to the next model when one stalls, then skips the stalled one', async () => {
+    reply = message({ findings: [] })
+    stalled = true
+    asked = []
+    await agents.stranger(draft as never, AbortSignal.timeout(9000))
+    await agents.stranger(draft as never, AbortSignal.timeout(9000))
+    expect(asked).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'])
+    stalled = false
+  }, 10_000)
   it('treats a refusal as no answer', async () => {
     reply = message({ findings: [] }, 'SAFETY')
     await expect(agents.stranger(draft as never, s)).rejects.toThrow('SAFETY')
@@ -101,17 +112,17 @@ describe('gemini agents', () => {
 describe('budget', () => {
   it('counts tokens, stops at the daily limit, resumes the next day and stops for good at the total', () => {
     let date = new Date('2026-12-28T10:00:00Z')
-    const b = createBudget({ price: { input: 1, output: 10 }, daily: 0.05, total: 0.09, now: () => date })
-    b.reserve()({ input: 0, output: 4500 })
-    expect(() => b.reserve()).toThrow(BudgetSpent)
+    const b = createBudget({ daily: 0.05, total: 0.09, now: () => date })
+    b.reserve({ input: 1, output: 10 })({ input: 0, output: 4500 })
+    expect(() => b.reserve({ input: 1, output: 10 })).toThrow(BudgetSpent)
     date = new Date('2026-12-29T00:01:00Z')
-    b.reserve()({ input: 0, output: 4000 })
+    b.reserve({ input: 1, output: 10 })({ input: 0, output: 4000 })
     date = new Date('2026-12-30T00:01:00Z')
-    expect(() => b.reserve()).toThrow(BudgetSpent)
+    expect(() => b.reserve({ input: 1, output: 10 })).toThrow(BudgetSpent)
   })
   it('holds money back for calls still in flight', () => {
-    const b = createBudget({ price: { input: 1, output: 1 }, daily: 0.025, total: 1 })
-    b.reserve(); b.reserve()
-    expect(() => b.reserve()).toThrow(BudgetSpent)
+    const b = createBudget({ daily: 0.025, total: 1 })
+    b.reserve({ input: 1, output: 10 }); b.reserve({ input: 1, output: 10 })
+    expect(() => b.reserve({ input: 1, output: 10 })).toThrow(BudgetSpent)
   })
 })

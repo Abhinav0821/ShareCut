@@ -22,7 +22,7 @@ await vite.close()
 
 const systems = { 'Format matching only': 'formats', 'ShareCut, first pass': 'firstPass', 'ShareCut, after the referees': 'sharecut' } as const
 const pct = (n: number, d: number) => `${n}/${d} (${Math.round((n / d) * 100)}%)`
-let md = `# Benchmark\n\n${results.length} synthetic screenshots, ${gemini ? `Gemini referees plus the on-device rules (${process.env.SHARECUT_MODEL ?? 'gemini-3.8-flash'}). Regenerate with \`npm run eval -- gemini\` while the server is running` : 'on-device rules engine. Regenerate with \`npm run eval\`'}.\n\n| | Identifiers hidden | Indirect clues hidden | Proof kept |\n|---|---|---|---|\n`
+let md = `# Benchmark\n\n${results.length} synthetic screenshots, ${gemini ? `Gemini referees plus the on-device rules (${process.env.SHARECUT_MODELS ?? 'gemini-3.8-flash'}). Regenerate with \`npm run eval -- gemini\` while the server is running` : 'on-device rules engine. Regenerate with \`npm run eval\`'}.\n\n| | Identifiers hidden | Indirect clues hidden | Proof kept |\n|---|---|---|---|\n`
 for (const [name, key] of Object.entries(systems)) {
   const all = results.flatMap((r) => r[key])
   const cell = (role: string, ok: (c: number) => boolean) => { const x = all.filter((t) => t.role === role); return pct(x.filter((t) => ok(t.covered)).length, x.length) }

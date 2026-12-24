@@ -4,27 +4,20 @@ import { getConnInfo } from '@hono/node-server/conninfo'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { createGemini, geminiAgents } from './agents.ts'
 import { createApp } from './app.ts'
-import { createBudget, type Price } from './budget.ts'
+import { createBudget } from './budget.ts'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 
-/** Paid-tier prices. The 3.8 Flash price is the one that applies from January 2027. */
-const PRICES: Record<string, Price> = {
-  'gemini-helium': { input: 1.5, output: 7.5 },
-  'gemini-3.8-flash': { input: 1.5, output: 7.5 },
-  'gemini-3.5-flash-lite': { input: 0.3, output: 2.5 },
-}
 const env = process.env
-const model = env.SHARECUT_MODEL || 'gemini-3.8-flash'
+const models = (env.SHARECUT_MODELS || 'gemini-3.8-flash,gemini-helium,gemini-3.5-flash-lite').split(',').map((m) => m.trim())
 const number = (v: string | undefined, fallback: number) => (v && Number.isFinite(Number(v)) ? Number(v) : fallback)
 
 const budget = createBudget({
-  price: PRICES[model] ?? { input: 5, output: 25 }, // unknown models are assumed to be expensive
   daily: number(env.DAILY_BUDGET_USD, 1),
   total: number(env.TOTAL_BUDGET_USD, 8),
   file: env.BUDGET_FILE || '.data/spend.json',
 })
-const agents = env.GEMINI_API_KEY ? geminiAgents(createGemini(env.GEMINI_API_KEY), model, budget) : null
+const agents = env.GEMINI_API_KEY ? geminiAgents(createGemini(env.GEMINI_API_KEY), models, budget) : null
 const proxies = number(env.TRUST_PROXY, 0)
 
 const app = createApp(agents, {
@@ -37,4 +30,4 @@ app.use('/ocr/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cac
 app.use('*', serveStatic({ root: './dist' }))
 
 serve({ fetch: app.fetch, port: number(env.PORT, 8787) }, ({ port }) =>
-  console.log(`ShareCut on http://localhost:${port} (${agents ? `Gemini referees: ${model}` : 'on-device referees only'})`))
+  console.log(`ShareCut on http://localhost:${port} (${agents ? `Gemini referees: ${models.join(', then ')}` : 'on-device referees only'})`))
