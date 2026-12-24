@@ -4,8 +4,9 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { compress } from 'hono/compress'
 import { hasRawIdentifier } from '../shared/patterns.ts'
-import { DraftSchema } from '../shared/schema.ts'
-import type { Draft } from '../shared/types.ts'
+import { DraftSchema, TextDraftSchema } from '../shared/schema.ts'
+import type { Draft, TextDraft } from '../shared/types.ts'
+import type { z } from 'zod'
 import { NoAnswer, type Agents } from './agents.ts'
 import { BudgetSpent } from './budget.ts'
 import { answerCache, rateLimiter } from './limits.ts'
@@ -34,21 +35,23 @@ export function createApp(agents: Agents | null, opts: { ip?: (c: Context) => st
 
   app.get('/api/health', (c) => c.json({ ok: true, gemini: agents !== null }))
 
-  const referee = (role: 'stranger' | 'recipient') => async (c: Context) => {
+  /** `words` lists every string in a draft, so that none escapes the check for raw identifiers. */
+  const referee = <D extends object>(role: string, schema: z.ZodType<D>, words: (d: D) => (string | null | undefined)[],
+    answer: (agents: Agents, d: D, signal: AbortSignal) => Promise<object>) => async (c: Context) => {
     if (!agents) return c.json({ error: 'The Gemini referees are not set up on this server.' }, 503)
     const wait = limit(opts.ip?.(c) ?? 'local')
     if (wait) { c.header('Retry-After', String(wait)); return c.json({ error: `Too many checks at once. Try again in ${wait} seconds.` }, 429) }
-    const parsed = DraftSchema.safeParse(await c.req.json().catch(() => null))
+    const parsed = schema.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: 'That request was not a valid draft.' }, 400)
-    const draft: Draft = parsed.data
+    const draft = parsed.data
     // Second lock: refuse raw identifiers even if a client bug lets one through. Nothing is logged.
-    if (hasRawIdentifier(draft.claim) || draft.items.some((i) => i.text && hasRawIdentifier(i.text)))
+    if (words(draft).some((w) => w && hasRawIdentifier(w)))
       return c.json({ error: 'Blocked: the draft still contained an email, card number or key.' }, 422)
 
     const key = createHash('sha256').update(role + JSON.stringify(draft)).digest('base64')
     try {
       const signal = AbortSignal.timeout(opts.timeoutMs ?? 60_000)
-      return c.json(await cache(key, () => agents[role](draft, signal)) as object)
+      return c.json(await cache(key, () => answer(agents, draft, signal)) as object)
     } catch (e) {
       console.error(role, e instanceof Error ? e.name : 'error', e instanceof ApiError ? e.status : e instanceof NoAnswer ? e.message : '')
       if (e instanceof BudgetSpent) return c.json({ error: 'Gemini has used up its budget for now. The rules on this device still work.' }, 503)
@@ -58,9 +61,13 @@ export function createApp(agents: Agents | null, opts: { ip?: (c: Context) => st
       return c.json({ error: 'The Gemini referees could not answer.' }, 502)
     }
   }
-  const small = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'That screenshot has too much text.' }, 413) })
-  app.post('/api/stranger', small, referee('stranger'))
-  app.post('/api/recipient', small, referee('recipient'))
+  const pictureWords = (d: Draft) => [d.claim, ...d.items.map((i) => i.text)]
+  const textWords = (d: TextDraft) => [d.claim, ...d.messages.flatMap((m) => [m.speaker, m.text, m.was])]
+  const small = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'That’s too much text for one check.' }, 413) })
+  app.post('/api/stranger', small, referee<Draft>('stranger', DraftSchema, pictureWords, (a, d, s) => a.stranger(d, s)))
+  app.post('/api/recipient', small, referee<Draft>('recipient', DraftSchema, pictureWords, (a, d, s) => a.recipient(d, s)))
+  app.post('/api/text/stranger', small, referee<TextDraft>('text-stranger', TextDraftSchema, textWords, (a, d, s) => a.textStranger(d, s)))
+  app.post('/api/text/recipient', small, referee<TextDraft>('text-recipient', TextDraftSchema, textWords, (a, d, s) => a.textRecipient(d, s)))
   app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404))
   return app
 }

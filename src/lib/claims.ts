@@ -1,7 +1,7 @@
 import type { Audience, Draft, DraftItem, Verdict } from '../../shared/types.ts'
 import type { Region } from './model.ts'
 import { sourceOf } from './together.ts'
-import { clockValue, dayOf, sameClock } from './when.ts'
+import { clockValue, dayOf, sameDay, sameClock } from './when.ts'
 
 export interface Claim {
   id: string
@@ -91,7 +91,9 @@ function lateDelivery(d: Draft): Verdict {
   if (!p || !a || promised.length !== 1 || actual.length !== 1 || p.row === a.row) return fail(unclear)
   const start = clockValue(p.text!), end = clockValue(a.text!)
   const dates = seen(d).filter((i) => i.kind === 'date')
-  if (start === undefined || end === undefined || new Set(dates.map((i) => dayOf(i.text!) ?? i.text)).size > 1 || covered(d, 'date').length) return fail(unclear)
+  const days = dates.map((i) => dayOf(i.text!))
+  if (start === undefined || end === undefined || covered(d, 'date').length ||
+      days.some((a) => !a || days.some((b) => !b || !sameDay(a, b)))) return fail(unclear)
   if (sourceOf(p) !== sourceOf(a) && new Set(dates.map(sourceOf)).size < 2)
     return fail('The two times are in different screenshots. I need the date in both to know it’s one delivery.')
   if (end <= start) return fail('I can’t confirm this. The delivery time is no later than the promised time.')
@@ -100,20 +102,30 @@ function lateDelivery(d: Draft): Verdict {
 }
 
 const CHANGED = /\b(?:meeting|meetup|session|event)\b.*\b(?:moved|rescheduled|changed|now)\b/i
-const announces = (text: string) => CHANGED.test(text) && !/(?:\bnot|\bnever|n['’]t)\s+(?:been\s+)?(?:moved|rescheduled|changed)\b/i.test(text)
+const announces = (text: string) => {
+  const notice = CHANGED.exec(text)?.[0]
+  return !!notice && !/\b(?:not|never|might|may|could|would|possibly|maybe|if|unless|tentative|proposed|should|will)\b|n['’]t\b|\?/i.test(notice)
+}
 
 function meetingChange(d: Draft): Verdict {
   const changed = seen(d).filter((i) => i.kind === 'text' && announces(i.text!))
-  const onRow = (i: DraftItem) => i.kind === 'time' && changed.some((c) => c.row === i.row)
-  const times = seen(d).filter(onRow)
-  // "Moved from 6:00 to 7:30" names both times. The new one comes last.
-  const latest = changed.map((c) => times.filter((t) => t.row === c.row).at(-1)).filter((t) => t !== undefined)
-  if (!latest.length || latest.some((t) => !sameClock(t.text!, latest[0]!.text!))) return {
+  // Keep covered slots in the sequence so the old time cannot become the destination.
+  const latest = changed.map((c) => {
+    const row = d.items.filter((i) => i.row === c.row)
+    const times = row.filter((i) => i.kind === 'time')
+    const target = times.at(-1)
+    if (!target || row.some((i) => i.text?.includes('?'))) return
+    const label = row[row.indexOf(target) - 1]?.text ?? ''
+    if (/\bfrom\b/i.test(c.text!) && !/\bto\b/i.test(label)) return
+    return target
+  })
+  const first = latest[0]?.text
+  if (!first || latest.some((t) => !t?.text || !sameClock(t.text, first))) return {
     satisfied: false,
-    say: latest.length ? 'I can see more than one new time. Which is right?' : 'I need the change announcement and its new time.',
-    reliedOn: [], needs: latest.length ? [] : d.items.filter((i) => i.text === null && onRow(i)).map((i) => ({ id: i.id, why: 'it may be the new time' })),
+    say: 'I need a clear change announcement and its new time.',
+    reliedOn: [], needs: latest.filter((t) => t?.text === null).map((t) => ({ id: t!.id, why: 'to see the new time' })),
   }
-  return { satisfied: true, say: `The announcement shows the new time, ${latest[0]!.text!.replace(/[.,;!?]+$/, '')}.`, reliedOn: ids([...changed, ...times]), needs: [] }
+  return { satisfied: true, say: `The announcement shows the new time, ${first.replace(/[.,;!?]+$/, '')}.`, reliedOn: ids([...changed, ...latest.filter((t) => t !== undefined)]), needs: [] }
 }
 
 function whatWasSaid(): Verdict {

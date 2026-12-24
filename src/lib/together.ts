@@ -1,6 +1,6 @@
 import type { DraftItem, Finding } from '../../shared/types.ts'
 import type { Region } from './model.ts'
-import { clockValue, dayOf, sameClock } from './when.ts'
+import { clockValue, dayOf, sameDay, sameClock } from './when.ts'
 
 export const sourceOf = (item: { image?: 1 | 2 }) => item.image ?? 1
 
@@ -45,7 +45,7 @@ export function linkedFindings(visible: DraftItem[]): Finding[] {
   const firstDays = days(1), secondDays = days(2)
   // Only dates we can read for certain may rule a link out.
   const differentDays = firstDays.length > 0 && secondDays.length > 0 && ![...firstDays, ...secondDays].includes(undefined) &&
-    !firstDays.some((day) => secondDays.includes(day))
+    !firstDays.some((a) => secondDays.some((b) => a && b && sameDay(a, b)))
   for (const speaker of differentDays ? [] : speakers) {
     const onLine = rows.get(speaker.row)!.filter((item) => item.kind === 'time')
     const nearby = onLine.length ? onLine : visible.filter((item) => sourceOf(item) === sourceOf(speaker) &&

@@ -13,6 +13,8 @@ let calls = 0
 const stub: Agents = {
   stranger: async () => { calls++; return { findings: [] } },
   recipient: async () => ({ satisfied: true, say: 'ok', reliedOn: [], needs: [] }),
+  textStranger: async () => ({ findings: [] }),
+  textRecipient: async () => ({ satisfied: true, say: 'ok', changes: [] }),
 }
 
 describe('api', () => {
@@ -25,6 +27,15 @@ describe('api', () => {
     expect((await post(app, { nope: 1 })).status).toBe(400)
     expect((await post(app, { ...draft, pad: 'x'.repeat(70_000) })).status).toBe(413)
     expect((await post(app, { ...draft, items: [{ ...draft.items[0], text: 'me@site.example' }] })).status).toBe(422)
+  })
+  it('checks conversations the same way', async () => {
+    const app = createApp(stub), ok = { audience: 'ai', claim: 'who said what', messages: [{ id: 't0', speaker: 'Person A', text: 'hi' }] }
+    for (const path of ['/api/text/stranger', '/api/text/recipient']) {
+      expect((await post(app, ok, path)).status).toBe(200)
+      expect((await post(app, draft, path)).status).toBe(400)
+      for (const leak of [{ text: 'me@site.example' }, { was: 'me@site.example' }, { speaker: 'me@site.example' }])
+        expect((await post(app, { ...ok, messages: [{ ...ok.messages[0], ...leak }] }, path)).status).toBe(422)
+    }
   })
   it('answers identical drafts once, and limits by client', async () => {
     calls = 0
@@ -107,6 +118,24 @@ describe('gemini agents', () => {
     expect(asked).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'])
     stalled = false
   }, 10_000)
+  const talk = { audience: 'public', claim: 'who said what', messages: [
+    { id: 't0', speaker: 'Person A', text: 'I approved it', was: 'I might approve it' }, { id: 't1', speaker: 'Person B', text: 'the only nurse here', locked: true }, { id: 't2', speaker: null, text: 'the only nurse here' },
+  ] }
+  it('keeps only quotes that are really there, and never rewords a locked message', async () => {
+    const clue = (id: string, quote: string, instead: string) => ({ id, quote, instead })
+    reply = message({ findings: [
+      { category: 'identity', claim: 'a', confidence: 0.9, clues: [clue('t1', 'the only nurse', 'a worker'), clue('t2', 'the only nurse', 'a worker'), clue('t2', 'invented', 'x'), clue('t9', 'here', 'x')] },
+      { category: 'contact', claim: 'b', confidence: 0.9, clues: [clue('t2', 'nurse', 'me@site.example')] }, { category: 'health', claim: 'c', confidence: 1, clues: [clue('t0', 'nope', '')] },
+    ] })
+    const { findings } = await agents.textStranger(talk as never, s)
+    expect(findings.map((f) => f.clues)).toEqual([[clue('t1', 'the only nurse', ''), clue('t2', 'the only nurse', 'a worker')], [clue('t2', 'nurse', '')]])
+    expect(JSON.stringify(sent.contents)).not.toContain('might approve')
+  })
+  it('lets the text recipient flag reworded messages only, and does not call that satisfied', async () => {
+    reply = message({ satisfied: true, say: 'x', changes: [{ id: 't0', why: 'certain now' }, { id: 't1', why: 'no' }] })
+    expect(await agents.textRecipient(talk as never, s)).toEqual({ satisfied: false, say: 'x', changes: [{ id: 't0', why: 'certain now' }] })
+    expect(JSON.stringify(sent.contents)).toContain('might approve')
+  })
   it('treats a refusal as no answer', async () => {
     reply = message({ findings: [] }, 'SAFETY')
     await expect(agents.stranger(draft as never, s)).rejects.toThrow('SAFETY')

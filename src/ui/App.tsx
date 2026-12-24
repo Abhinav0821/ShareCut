@@ -9,6 +9,7 @@ import { Landing } from './Landing.tsx'
 import { Sheet } from './Sheet.tsx'
 import { TogetherReview } from './TogetherReview.tsx'
 import { acrossImages, sourceOf } from '../lib/together.ts'
+import { TextEditor } from './TextEditor.tsx'
 import { OWN_WORDS, useShareCut } from './useShareCut.ts'
 
 const FOR: Record<Audience, string> = { support: 'official support', friends: 'my friends', work: 'someone at work', public: 'everyone online' }
@@ -17,6 +18,8 @@ const NONE: ReadonlySet<string> = new Set()
 export function App() {
   const s = useShareCut()
   const { shot, openFile } = s
+  /** Set while ShareCut Text is open. Holds the text it was opened with. */
+  const [text, setText] = useState<string>()
   const [drawing, setDrawing] = useState(false)
   const [focus, setFocus] = useState<number>()
   const [view, setView] = useState<number>() // undefined: live; -1: original; n: round n
@@ -44,14 +47,24 @@ export function App() {
     const paste = (e: ClipboardEvent) => {
       if (document.querySelector("dialog[open]")) return
       const files = [...(e.clipboardData?.files ?? [])].filter((x) => x.type.startsWith('image/'))
-      if (files.length) { e.preventDefault(); receive(files) }
+      if (text !== undefined) return
+      if (files.length) { e.preventDefault(); receive(files); return }
+      const words = e.clipboardData?.getData('text/plain') ?? ''
+      if (!shot && !s.reading && words.trim() && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); setText(words) }
     }
-    const over = (e: DragEvent) => { e.preventDefault(); setDropping(true) }
+    const over = (e: DragEvent) => { if (text !== undefined) return; e.preventDefault(); setDropping(true) }
     const leave = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false) }
-    const drop = (e: DragEvent) => { e.preventDefault(); setDropping(false); receive([...(e.dataTransfer?.files ?? [])]) }
+    const drop = (e: DragEvent) => {
+      if (text !== undefined) return
+      e.preventDefault(); setDropping(false)
+      const files = [...(e.dataTransfer?.files ?? [])]
+      const chat = !shot && !s.reading && files.length === 1 && (files[0]!.type === 'text/plain' || /\.txt$/i.test(files[0]!.name))
+      if (chat) void files[0]!.text().then(setText)
+      else receive(files)
+    }
     addEventListener('paste', paste); addEventListener('dragover', over); addEventListener('dragleave', leave); addEventListener('drop', drop)
     return () => { removeEventListener('paste', paste); removeEventListener('dragover', over); removeEventListener('dragleave', leave); removeEventListener('drop', drop) }
-  }, [openFile, shot, s.reading, s.asking, s.addSecond, s.openPair, s.setError])
+  }, [text, openFile, shot, s.reading, s.asking, s.addSecond, s.openPair, s.setError])
   useEffect(() => { setDrawing(false); setSelecting(false); setTools(false); setNote(''); setView(undefined); setFocus(undefined) }, [shot, s.claim, s.audience, s.useGemini])
   useEffect(() => { setNote(''); setFocus(undefined); setPreview(undefined); setWhy(undefined); setLink(undefined) }, [s.edit])
   useEffect(() => {
@@ -73,16 +86,21 @@ export function App() {
   const clues = useMemo(() => new Set(focus !== undefined ? findings[focus]?.clues : findings.flatMap((f) => f.clues)), [findings, focus])
   const byId = useMemo(() => new Map(s.edit.regions.map((r) => [r.id, r])), [s.edit.regions])
 
+  const home = () => { setText(undefined); s.close() }
   const header = (
     <header>
-      <button className="logo" onClick={s.close} aria-label="ShareCut, start over"><span aria-hidden="true">ShareCut</span><span aria-hidden="true">ShareCut</span></button>
+      <button className="logo" onClick={home} aria-label="ShareCut, start over"><span aria-hidden="true">ShareCut</span><span aria-hidden="true">ShareCut</span></button>
       {shot?.second && <strong className="pair-title">Together</strong>}
+      {text !== undefined && <strong className="pair-title">Text</strong>}
+      {text !== undefined && <button className="quiet" onClick={home}>Start over</button>}
       {shot && <button className="quiet" onClick={s.close}>{shot.document ? "New image" : "New screenshot"}</button>}
     </header>
   )
   const veil = dropping && <div className="veil" aria-hidden="true"><p>Drop it here</p></div>
 
-  if (!shot) return <>{header}<Landing onPair={s.openPair} onFile={openFile} onSample={s.openSample} busy={s.reading} progress={s.progress} error={s.error} />{veil}</>
+  if (text !== undefined) return <>{header}<TextEditor initial={text} /></>
+
+  if (!shot) return <>{header}<Landing onText={setText} onPair={s.openPair} onFile={openFile} onSample={s.openSample} busy={s.reading} progress={s.progress} error={s.error} />{veil}</>
 
   if (shot.document) return <>{header}<DocumentEditor shot={shot} />{veil}</>
 

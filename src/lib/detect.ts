@@ -47,7 +47,7 @@ const LABELS: [Kind, RegExp][] = [
   ['email', /^e-?mail\b/i],
 ]
 
-const FIRST_NAMES = new Set(`aarav aditi aditya aisha alex ali alice amara amelia amina amit ana anika anita anna arjun arun asha ava ben
+export const FIRST_NAMES = new Set(`aarav aditi aditya aisha alex ali alice amara amelia amina amit ana anika anita anna arjun arun asha ava ben
 bilal carlos carmen charlotte chen chloe chris daniel david deepa diego dina elena elif ella emily emma ethan eva farah fatima felix
 fernando finn gabriel george grace hana hannah harry hassan helen ibrahim imani ines isabel ivan jack jacob jake james jamie jan jasmine
 javier jean jessica john jonas jose julia kabir karan karen karim kavya kenji kevin kiran kofi laila lara laura leah leila leo liam lina

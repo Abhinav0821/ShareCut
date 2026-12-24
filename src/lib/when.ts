@@ -23,17 +23,36 @@ export function sameClock(a: string, b: string): boolean {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
-/** Month and day as "12-24", or undefined when the text is ambiguous, such as 03/04/2026. */
-export function dayOf(text: string): string | undefined {
+interface Day { month: number; day: number; year?: number }
+
+export function sameDay(a: Day, b: Day): boolean {
+  return a.month === b.month && a.day === b.day &&
+    (a.year === undefined || b.year === undefined || a.year === b.year)
+}
+
+/** Keep an explicit year. Ambiguous numeric dates cannot establish a match. */
+export function dayOf(text: string): Day | undefined {
   const t = text.toLowerCase()
-  const iso = /\b\d{4}-(\d{2})-(\d{2})\b/.exec(t)
-  if (iso) return `${Number(iso[1])}-${Number(iso[2])}`
-  const slash = /\b(\d{1,2})\/(\d{1,2})\/\d{2,4}\b/.exec(t)
-  if (slash) {
+  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(t)
+  const slash = /\b(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/.exec(t)
+  let month: number, day: number, year: number | undefined
+  if (iso) {
+    year = Number(iso[1])
+    month = Number(iso[2])
+    day = Number(iso[3])
+  } else if (slash) {
     const a = Number(slash[1]), b = Number(slash[2])
-    return a === b || b > 12 ? `${a}-${b}` : a > 12 ? `${b}-${a}` : undefined
+    if (a !== b && a <= 12 && b <= 12) return
+    month = Math.min(a, b)
+    day = Math.max(a, b)
+    year = Number(slash[3]) + (slash[3]!.length === 2 ? 2000 : 0)
+  } else {
+    month = MONTHS.findIndex((m) => new RegExp(`\\b${m}`).test(t)) + 1
+    day = Number(/\b(\d{1,2})(?:st|nd|rd|th)?\b/.exec(t)?.[1])
+    const fullYear = /\b(\d{4})\b/.exec(t)
+    year = fullYear ? Number(fullYear[1]) : undefined
   }
-  const month = MONTHS.findIndex((m) => new RegExp(`\\b${m}`).test(t)) + 1
-  const day = /\b(\d{1,2})(?:st|nd|rd|th)?\b/.exec(t)
-  return month && day ? `${month}-${Number(day[1])}` : undefined
+  const date = new Date(Date.UTC(year ?? 2000, month - 1, day))
+  if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return
+  return { month, day, year }
 }

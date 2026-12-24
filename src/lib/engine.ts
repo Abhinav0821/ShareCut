@@ -52,7 +52,7 @@ export function approvedEngine(approved: Draft): Engine {
   }
 }
 
-async function ask<T>(path: string, draft: Draft, signal?: AbortSignal): Promise<T> {
+export async function ask<T>(path: string, draft: object, signal?: AbortSignal): Promise<T> {
   let res: Response
   try {
     res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(draft), signal })

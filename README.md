@@ -18,6 +18,18 @@ Both screenshots use one audience and one claim. **Review link** shows the relev
 
 The local rules check matching solo shifts and repeated references. One payment that appears on both a receipt and a statement does not count as a double charge. Gemini can reason about other connections after you review the visible words for each image. OCR and export checks run on-device. Check the result yourself, especially when dates, names or small text are unclear. ID documents use their separate local workflow.
 
+## ShareCut Text
+
+Choose **ShareCut Text**, or paste a conversation on the home page, to share a chat as text. **Try a chat** opens a sample. It reads WhatsApp, Slack, Teams and Discord copies, `.txt` exports and plain `Name: message` lines.
+
+- **People stay distinct.** "Maya Rao", "Maya" and "Maya's" all become the same Person A. If two people are called Maya, the copy says "Person A or Person B" and does not guess. You can rename anyone, for example to "Tenant".
+- **Details become general.** Phone numbers, emails, codes, references, addresses, schools, workplaces and ages turn into labels such as [phone] or [school]. Amounts, dates and times in messages stay, because the point may depend on them. Words that might be names are listed for you to decide.
+- **Quotes can be locked.** A locked message keeps every character. If a name is inside it, ShareCut says so and offers to replace only the name.
+- **Changes of meaning are flagged.** Edit a message and it is compared with the original, side by side. Turning "I might approve it" into "I approved it" is flagged as you type and again before you copy. The rules look at certainty, denial, tense, conditions, amounts, time, order and who is meant.
+- **Gaps are visible.** Leaving out a message puts "[1 message left out]" in the copy.
+
+Everything above runs on the device. Gemini is optional. ShareCut replaces recognised names in the Gemini preview, including in locked quotes and your own point. Review the preview for missed details. Changed drafts require fresh approval. Its Stranger suggests vaguer wording for clues that survive, and its Recipient looks for subtler shifts of meaning.
+
 ## The problem
 
 People share screenshots to prove things: a double charge, a crash, what somebody said. Redaction tools look for formats such as emails and phone numbers. That leaves two gaps:
@@ -103,6 +115,7 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 
 - A clean result means *our* Stranger found nothing. It is not a guarantee.
 - OCR is English only and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
+- ShareCut Text reads English. Its meaning check knows common function words and will miss sarcasm, idiom and subtle shifts, so read the result once. Nicknames and unusual names may need a tap.
 - Faces and photos are covered as whole areas when detected, and grey images can be missed.
 - With a claim in your own words, the on-device Recipient can only match keywords.
 
@@ -110,6 +123,7 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 
 ```
 src/lib     detection, referees, negotiation, rendering
+src/lib/text  reading chats, replacing people, comparing meaning
 src/ui      the interface
 server      Hono API, Gemini referees, limits and budget
 shared      types, schemas and patterns used on both sides

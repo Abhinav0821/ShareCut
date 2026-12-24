@@ -123,12 +123,17 @@ describe('ShareCut Together', () => {
     const dated = (a: string, b: string) => review(joinRegions([...announcement, row(2, 'date', a)], [...roster, row(2, 'date', b)]))
     expect((await dated('24 Dec', 'Thu, Dec 24, 2026')).tradeoffs).toHaveLength(1)
     expect((await dated('03/04/2026', '4 March')).tradeoffs).toHaveLength(1)
+    expect((await dated('24 Dec 2025', '2026-12-24')).tradeoffs).toEqual([])
     expect((await dated('24 Dec', '2026-12-25')).tradeoffs).toEqual([])
   })
 
   it('reads the new time from a change notice', async () => {
     const judge = (items: Region[], hide: string[] = []) => deviceEngine.judge(toDraft(items, new Set(hide), 'public', 'the meeting time changed'))
     const fromTo = [row(0, 'text', 'The meeting moved from'), row(0, 'time', '6:00 PM'), { ...row(0, 'text', 'to'), id: 'r02' }, { ...row(0, 'time', '7:30 PM'), id: 'r03' }]
+    const hidden = await judge(fromTo, ['r03'])
+    expect(hidden.satisfied).toBe(false)
+    expect(hidden.needs.map((n) => n.id)).toEqual(['r03'])
+    expect((await judge([row(0, 'text', 'The meeting might be moved to'), row(0, 'time', '7:30 PM')])).satisfied).toBe(false)
     expect((await judge(fromTo)).say).toContain('7:30 PM')
     expect((await judge([row(0, 'text', 'The meeting has not moved'), row(0, 'time', '6:00 PM')])).satisfied).toBe(false)
     expect((await judge([row(0, 'text', 'Don’t forget the meeting moved to'), row(0, 'time', '6:00 PM')])).satisfied).toBe(true)
@@ -138,6 +143,10 @@ describe('ShareCut Together', () => {
   it('needs dates to compare a promise and a delivery from different screenshots', async () => {
     const a = [row(0, 'text', 'Promised by'), row(0, 'time', '5:00 PM')], b = [row(0, 'text', 'Delivered at'), row(0, 'time', '7:30 PM')]
     const judge = (r: Region[]) => deviceEngine.judge(toDraft(r, new Set(), 'public', 'it arrived late'))
+    const dated = (left: string, right: string) => judge(joinRegions([...a, row(1, 'date', left)], [...b, row(1, 'date', right)]))
+    expect((await dated('24 Dec 2025', '2026-12-24')).satisfied).toBe(false)
+    expect((await dated('03/04/2026', '03/04/2026')).satisfied).toBe(false)
+    expect((await dated('24/12/2026', 'Dec 24, 2026')).satisfied).toBe(true)
     expect((await judge(joinRegions(a, b))).satisfied).toBe(false)
     expect((await judge(joinRegions([...a, row(1, 'date', '24 Dec')], [...b, row(1, 'date', '2026-12-24')]))).satisfied).toBe(true)
   })

@@ -18,3 +18,10 @@ export const hasFullCard = (s: string) =>
   [...s.matchAll(CARD_RUN)].some((m) => luhn(m[0].replace(/\D/g, '')))
 
 export const hasRawIdentifier = (s: string) => EMAIL.test(s) || SECRET.test(s) || hasFullCard(s)
+
+/** Blanks raw identifiers that the user chose to leave readable, so that the text can still be checked. */
+export function withholdRaw(s: string): string {
+  const all = (re: RegExp) => new RegExp(re.source, 'g')
+  return s.replace(all(EMAIL), '(email visible)').replace(all(SECRET), '(key visible)')
+    .replace(CARD_RUN, (run) => (luhn(run.replace(/\D/g, '')) ? '(card visible)' : run))
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { SAMPLES, type Sample } from '../lib/samples.ts'
+import { TEXT_SAMPLE } from '../lib/text/sample.ts'
 import { Recipient, Stranger } from './Faces.tsx'
 import { Receipt } from './Receipt.tsx'
 
@@ -17,8 +18,10 @@ function Thumb({ sample }: { sample: Sample }) {
   return <canvas ref={ref} aria-hidden="true" />
 }
 
-export function Landing({ onFile, onPair, onSample, busy, progress, error }: {
+export function Landing({ onFile, onPair, onSample, onText, busy, progress, error }: {
   onPair: (files: Blob[]) => void
+  /** Opens ShareCut Text, empty or with a conversation. */
+  onText: (text: string) => void
   onFile: (f: Blob, document?: boolean) => void; onSample: (id: string) => void; busy: boolean; progress: number; error: string
 }) {
   const pair = useRef<HTMLInputElement>(null)
@@ -45,10 +48,17 @@ export function Landing({ onFile, onPair, onSample, busy, progress, error }: {
         ) : (
           <>
             <button className="choose" onClick={() => input.current?.click()}>Choose a screenshot</button>
-            <div className="together-intro">
-              <button onClick={() => pair.current?.click()}>ShareCut Together</button>
-              <p>Check two screenshots for clues they reveal together.</p>
-              <button onClick={() => onSample('together')}>Try a pair</button>
+            <div className="modes">
+              <div>
+                <button aria-label="ShareCut Together" onClick={() => pair.current?.click()}>Together</button>
+                <p>Two screenshots, checked as a pair.</p>
+                <button onClick={() => onSample('together')}>Try a pair</button>
+              </div>
+              <div>
+                <button aria-label="ShareCut Text" onClick={() => onText('')}>Text</button>
+                <p>A chat, with the people replaced.</p>
+                <button onClick={() => onText(TEXT_SAMPLE)}>Try a chat</button>
+              </div>
             </div>
             <input ref={pair} type="file" accept="image/*" multiple hidden aria-label="Choose two screenshots"
               onChange={(e) => { if (e.target.files?.length) onPair([...e.target.files]); e.target.value = '' }} />
@@ -58,7 +68,7 @@ export function Landing({ onFile, onPair, onSample, busy, progress, error }: {
             </div>
             <input ref={doc} type="file" accept="image/*" hidden aria-label="Choose a document image"
               onChange={(e) => { const file = e.target.files?.[0]; if (file) onFile(file, true); e.target.value = '' }} />
-            <p className="hint"><span className="desk">Or drop it anywhere, or paste it. </span>The picture never leaves your device.</p>
+            <p className="hint"><span className="desk">Or drop or paste a screenshot or a chat. </span>The picture never leaves your device.</p>
             <input ref={input} id="file" type="file" accept="image/*" multiple hidden aria-label="Choose a screenshot"
               onChange={(e) => { const files = [...(e.target.files ?? [])]; if (files.length > 1) onPair(files); else if (files[0]) onFile(files[0]); e.target.value = '' }} />
             {error && <p className="problem" role="alert">{error}</p>}

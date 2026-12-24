@@ -45,3 +45,23 @@ export interface Verdict {
   reliedOn: string[]
   needs: { id: string; why: string }[]
 }
+
+/** ShareCut Text. An AI assistant is a reader of its own, so the list differs from the one for pictures. */
+export const TEXT_AUDIENCES = ['public', 'ai', 'work', 'support', 'friends'] as const
+export type TextAudience = (typeof TEXT_AUDIENCES)[number]
+
+export interface TextMessage {
+  id: string
+  speaker: string | null
+  text: string
+  /** The wording before the user's edit, with the same replacements. Present only when the message was edited. */
+  was?: string
+  /** The user needs these exact words, so no rewording may be suggested. */
+  locked?: boolean
+}
+export interface TextDraft { audience: TextAudience; claim: string; messages: TextMessage[] }
+
+/** A stretch of a message, and a less revealing wording for it if there is one. */
+export interface TextClue { id: string; quote: string; instead: string }
+export interface TextFinding { category: Category; claim: string; confidence: number; clues: TextClue[] }
+export interface TextVerdict { satisfied: boolean; say: string; changes: { id: string; why: string }[] }
