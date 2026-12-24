@@ -68,11 +68,14 @@ describe('gemini agents', () => {
     usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 100, thoughtsTokenCount: 100 },
   })
   let agents: Agents
+  /** Each instance remembers which models are resting, so tests that cause a rest get their own. */
+  let fresh: (attemptMs: number) => Agents
   const budget = createBudget({ daily: 1, total: 1 })
   beforeAll(async () => {
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    agents = geminiAgents(createGemini('test', baseUrl), ['gemini-3.8-flash', 'gemini-3.5-flash-lite'], budget, 1500)
+    fresh = (attemptMs) => geminiAgents(createGemini('test', baseUrl), ['gemini-3.8-flash', 'gemini-3.5-flash-lite'], budget, attemptMs)
+    agents = fresh(5000)
   })
   afterAll(() => { server.close() })
   const s = AbortSignal.timeout(5000)
@@ -98,6 +101,7 @@ describe('gemini agents', () => {
     reply = message({ findings: [] })
     stalled = true
     asked = []
+    const agents = fresh(500)
     await agents.stranger(draft as never, AbortSignal.timeout(9000))
     await agents.stranger(draft as never, AbortSignal.timeout(9000))
     expect(asked).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'])

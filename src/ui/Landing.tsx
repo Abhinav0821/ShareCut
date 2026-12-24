@@ -1,6 +1,21 @@
-import { useRef } from 'react'
-import { SAMPLES } from '../lib/samples.ts'
+import { useEffect, useRef } from 'react'
+import { SAMPLES, type Sample } from '../lib/samples.ts'
 import { Recipient, Stranger } from './Faces.tsx'
+import { Receipt } from './Receipt.tsx'
+
+/** A real miniature of the sample, drawn from the same source the app will read. */
+function Thumb({ sample }: { sample: Sample }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const full = sample.draw(), c = ref.current!
+    c.width = 260
+    c.height = 250
+    const ctx = c.getContext('2d')!
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(full, 0, 0, 260, (full.height / full.width) * 260)
+  }, [sample])
+  return <canvas ref={ref} aria-hidden="true" />
+}
 
 export function Landing({ onFile, onSample, busy, progress, error }: {
   onFile: (f: Blob) => void; onSample: (id: string) => void; busy: boolean; progress: number; error: string
@@ -18,22 +33,22 @@ export function Landing({ onFile, onSample, busy, progress, error }: {
         <div className="intro"><Stranger mood={busy ? 'busy' : 'idle'} /><p><b>The Stranger</b> tries to work out who you are from what’s left.</p></div>
       </section>
       <section className="dropsheet" aria-busy={busy}>
-        <div className="scraps" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+        <Receipt />
         {busy ? (
           <div className="reading" role="status">
-            <p>Reading it on your device</p>
+            <p>Reading yours, right here on your device</p>
             <progress max={1} value={progress} aria-label="Reading progress" />
           </div>
         ) : (
           <>
-            <button className="primary" onClick={() => input.current?.click()}>Choose a screenshot</button>
-            <p className="hint">or drop it anywhere, or paste it</p>
-            <input ref={input} id="file" type="file" accept="image/*" hidden
+            <button className="choose" onClick={() => input.current?.click()}>Choose a screenshot</button>
+            <p className="hint"><span className="desk">Or drop it anywhere, or paste it. </span>The picture never leaves your device.</p>
+            <input ref={input} id="file" type="file" accept="image/*" hidden aria-label="Choose a screenshot"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = '' }} />
             {error && <p className="problem" role="alert">{error}</p>}
             <div className="samples">
-              <p>Nothing handy? Try one of ours</p>
-              {SAMPLES.map((s) => <button key={s.id} onClick={() => onSample(s.id)}>{s.title}</button>)}
+              <p>Just looking? Try one of these</p>
+              <div>{SAMPLES.map((s) => <button key={s.id} onClick={() => onSample(s.id)}><Thumb sample={s} />{s.title}</button>)}</div>
             </div>
           </>
         )}
