@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: sharecut
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DAILY_BUDGET_USD
+        value: "1"
+      - key: TOTAL_BUDGET_USD
+        value: "8"
