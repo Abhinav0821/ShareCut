@@ -1,6 +1,7 @@
 node_modules
 dist
 public/ocr
+public/pdf
 .env
 .DS_Store
 .data

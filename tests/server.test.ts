@@ -25,7 +25,7 @@ describe('api', () => {
   it('rejects malformed, oversized and identifying drafts', async () => {
     const app = createApp(stub)
     expect((await post(app, { nope: 1 })).status).toBe(400)
-    expect((await post(app, { ...draft, pad: 'x'.repeat(70_000) })).status).toBe(413)
+    expect((await post(app, { ...draft, pad: 'x'.repeat(140_000) })).status).toBe(413)
     expect((await post(app, { ...draft, items: [{ ...draft.items[0], text: 'me@site.example' }] })).status).toBe(422)
   })
   it('checks conversations the same way', async () => {

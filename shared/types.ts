@@ -4,7 +4,7 @@ export const KINDS = [
 ] as const
 export type Kind = (typeof KINDS)[number]
 
-export const AUDIENCES = ['support', 'friends', 'work', 'public'] as const
+export const AUDIENCES = ['support', 'office', 'friends', 'work', 'public'] as const
 export type Audience = (typeof AUDIENCES)[number]
 
 export const CATEGORIES = [
@@ -12,9 +12,13 @@ export const CATEGORIES = [
 ] as const
 export type Category = (typeof CATEGORIES)[number]
 
+/** The most regions a referee is asked about at once. */
+export const MAX_ITEMS = 600
+
 /** One region as the referees see it. `text` is null whenever the region is covered. */
 export interface DraftItem {
-  image?: 1 | 2
+  /** Which screenshot of a pair, or which page of a PDF. Missing means the first. */
+  image?: number
   id: string
   row: number
   kind: Kind
@@ -22,6 +26,8 @@ export interface DraftItem {
 }
 
 export interface Draft {
+  /** The items are pages of one file and not separate screenshots. */
+  pdf?: boolean
   audience: Audience
   claim: string
   evidence?: string[]

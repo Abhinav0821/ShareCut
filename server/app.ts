@@ -63,7 +63,7 @@ export function createApp(agents: Agents | null, opts: { ip?: (c: Context) => st
   }
   const pictureWords = (d: Draft) => [d.claim, ...d.items.map((i) => i.text)]
   const textWords = (d: TextDraft) => [d.claim, ...d.messages.flatMap((m) => [m.speaker, m.text, m.was])]
-  const small = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'That’s too much text for one check.' }, 413) })
+  const small = bodyLimit({ maxSize: 128 * 1024, onError: (c) => c.json({ error: 'That’s too much text for one check.' }, 413) })
   app.post('/api/stranger', small, referee<Draft>('stranger', DraftSchema, pictureWords, (a, d, s) => a.stranger(d, s)))
   app.post('/api/recipient', small, referee<Draft>('recipient', DraftSchema, pictureWords, (a, d, s) => a.recipient(d, s)))
   app.post('/api/text/stranger', small, referee<TextDraft>('text-stranger', TextDraftSchema, textWords, (a, d, s) => a.textStranger(d, s)))

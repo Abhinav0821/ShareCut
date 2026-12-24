@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { SAMPLES, type Sample } from '../lib/samples.ts'
 import { TEXT_SAMPLE } from '../lib/text/sample.ts'
 import { Recipient, Stranger } from './Faces.tsx'
@@ -18,7 +18,11 @@ function Thumb({ sample }: { sample: Sample }) {
   return <canvas ref={ref} aria-hidden="true" />
 }
 
-export function Landing({ onFile, onPair, onSample, onText, busy, progress, error }: {
+export function Landing({ onFile, onPair, onSample, onText, busy, progress, stage, prompt, error }: {
+  /** Which page of a PDF is being read. */
+  stage: string
+  /** A question about a PDF, shown in place of the choices. */
+  prompt?: ReactNode
   onPair: (files: Blob[]) => void
   /** Opens ShareCut Text, empty or with a conversation. */
   onText: (text: string) => void
@@ -26,6 +30,7 @@ export function Landing({ onFile, onPair, onSample, onText, busy, progress, erro
 }) {
   const pair = useRef<HTMLInputElement>(null)
   const doc = useRef<HTMLInputElement>(null)
+  const pdf = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLInputElement>(null)
   return (
     <main className="landing">
@@ -44,10 +49,11 @@ export function Landing({ onFile, onPair, onSample, onText, busy, progress, erro
           <div className="reading" role="status">
             <p>Reading yours, right here on your device</p>
             <progress max={1} value={progress} aria-label="Reading progress" />
+            {stage && <p className="stage">{stage}</p>}
           </div>
-        ) : (
+        ) : prompt ?? (
           <>
-            <button className="choose" onClick={() => input.current?.click()}>Choose a screenshot</button>
+            <button className="choose" onClick={() => input.current?.click()}>Choose a screenshot or PDF</button>
             <div className="modes">
               <div>
                 <button aria-label="ShareCut Together" onClick={() => pair.current?.click()}>Together</button>
@@ -59,17 +65,24 @@ export function Landing({ onFile, onPair, onSample, onText, busy, progress, erro
                 <p>A chat, with the people replaced.</p>
                 <button onClick={() => onText(TEXT_SAMPLE)}>Try a chat</button>
               </div>
+              <div className="wide">
+                <button aria-label="ShareCut PDF" onClick={() => pdf.current?.click()}>PDF</button>
+                <p>Finds what a black box left behind, then makes a clean copy.</p>
+                <button onClick={() => onSample('pdf')}>Try a PDF</button>
+              </div>
             </div>
             <input ref={pair} type="file" accept="image/*" multiple hidden aria-label="Choose two screenshots"
               onChange={(e) => { if (e.target.files?.length) onPair([...e.target.files]); e.target.value = '' }} />
+            <input ref={pdf} type="file" accept="application/pdf,.pdf" hidden aria-label="Choose a PDF"
+              onChange={(e) => { const file = e.target.files?.[0]; if (file) onFile(file); e.target.value = '' }} />
             <div className="doc-links">
               <button onClick={() => doc.current?.click()}>ID &amp; Documents</button>
               <button onClick={() => onSample('document')}>Try a sample ID</button>
             </div>
-            <input ref={doc} type="file" accept="image/*" hidden aria-label="Choose a document image"
+            <input ref={doc} type="file" accept="image/*,application/pdf,.pdf" hidden aria-label="Choose a document image"
               onChange={(e) => { const file = e.target.files?.[0]; if (file) onFile(file, true); e.target.value = '' }} />
-            <p className="hint"><span className="desk">Or drop or paste a screenshot or a chat. </span>The picture never leaves your device.</p>
-            <input ref={input} id="file" type="file" accept="image/*" multiple hidden aria-label="Choose a screenshot"
+            <p className="hint"><span className="desk">Or drop or paste a screenshot, PDF or chat. </span>Your file never leaves your device.</p>
+            <input ref={input} id="file" type="file" accept="image/*,application/pdf,.pdf" multiple hidden aria-label="Choose a screenshot"
               onChange={(e) => { const files = [...(e.target.files ?? [])]; if (files.length > 1) onPair(files); else if (files[0]) onFile(files[0]); e.target.value = '' }} />
             {error && <p className="problem" role="alert">{error}</p>}
             <div className="samples">

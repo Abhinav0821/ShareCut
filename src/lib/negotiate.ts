@@ -1,5 +1,5 @@
 import type { Audience, Category, Finding, Kind, Verdict } from '../../shared/types.ts'
-import { acrossImages } from './together.ts'
+import { acrossImages, sourceOf } from './together.ts'
 import type { Engine } from './engine.ts'
 import { GUARDED, KIND_LABEL, firstPass, toDraft, type Region } from './model.ts'
 
@@ -27,7 +27,7 @@ const THRESHOLD = 0.5
 
 /** Things the audience already knows are not leaks. */
 const KNOWN: Record<Audience, Category[]> = {
-  support: ['identity'], friends: ['identity', 'relationships'], work: ['workplace', 'identity'], public: [],
+  support: ['identity'], office: ['identity', 'workplace'], friends: ['identity', 'relationships'], work: ['workplace', 'identity'], public: [],
 }
 
 /** What covering a region costs the reader: scraps are cheap, evidence is dear. */
@@ -59,6 +59,8 @@ export async function negotiate(opts: {
   locked?: ReadonlySet<string>
   start?: ReadonlySet<string>
   evidence?: ReadonlySet<string>
+  /** The regions are pages of one PDF. */
+  pdf?: boolean
   signal?: AbortSignal
   onRound?: (round: Round) => void
 }): Promise<Outcome> {
@@ -70,7 +72,7 @@ export async function negotiate(opts: {
   const rounds: Round[] = []
   const requests = new Map<string, string>()
 
-  const draft = (mask: ReadonlySet<string>) => toDraft(regions, mask, audience, claim, opts.evidence)
+  const draft = (mask: ReadonlySet<string>) => toDraft(regions, mask, audience, claim, opts.evidence, opts.pdf)
   const attack = async (h: ReadonlySet<string>) =>
     relevant(await engine.attack(draft(h), signal), audience, (id) => byId.has(id) && !h.has(id))
 
@@ -137,7 +139,7 @@ export async function negotiate(opts: {
     last = { ...last, hidden, findings: remaining, moves: [] }
     rounds[rounds.length - 1] = last
   }
-  if (regions.some((r) => r.image === 2)) {
+  if (new Set(regions.map(sourceOf)).size > 1) {
     const protectedIds = new Set([...locked, ...last.verdict.reliedOn])
     const proposed = await suggestCovers(last.findings, regions, protectedIds, hidden, attack, engine.name === 'gemini' ? MAX_PROBES : Infinity)
     signal?.throwIfAborted()

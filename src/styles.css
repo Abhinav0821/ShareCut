@@ -425,3 +425,59 @@ dialog form button:first-child { padding: 0 14px; font-weight: 600; min-height: 
   .names li { grid-template-columns: minmax(0, 1fr) 64px; }
   .names li span { grid-column: 1 / -1; }
 }
+
+/* PDF */
+.modes .wide { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; column-gap: 12px; padding-bottom: 8px; }
+.modes .wide p { grid-row: 2; }
+.modes .wide button:last-child { grid-row: 1 / 3; grid-column: 2; align-self: center; margin: 0; white-space: nowrap; }
+.reading .stage { font-size: 15px; font-weight: 500; margin-top: 8px; }
+.pdf-ask { padding-bottom: 8px; }
+.pdf-ask label { display: block; font-size: 18px; font-weight: 700; line-height: 1.3; }
+.pdf-ask input { width: 100%; min-height: 50px; margin: 12px 0 8px; padding: 8px 14px; border: 2px solid var(--ink); border-radius: 0; background: #fff; }
+.pdf-ask p { font-size: 15px; line-height: 1.35; }
+.pdf-ask > div { display: flex; align-items: center; gap: 18px; margin-top: 14px; }
+.pdf-ask .choose:disabled { opacity: .55; transform: none; }
+.link-alert button { text-align: left; }
+.file-alert { background: #ffe3dd; }
+.file-clear { font-size: 15px; background: var(--tape); color: var(--pale); padding: 6px 12px; border-radius: 8px; margin-bottom: 8px; text-align: center; }
+.file-clear button { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; min-height: 32px; }
+.page-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; width: 100%; margin-bottom: 8px; padding: 6px 8px; background: var(--tape); color: var(--pale); border-radius: 8px; }
+.page-strip > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.page-strip > div button { position: relative; min-width: 40px; min-height: 40px; text-align: center; font-weight: 700; border-radius: 6px; }
+.page-strip > div button:hover { background: #43294c; }
+.page-strip > div button[aria-pressed=true] { background: #fff; color: var(--ink); }
+.page-strip .marked::after { content: ''; position: absolute; right: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--coral); }
+.page-strip .skipped { text-decoration: line-through 2px; opacity: .65; }
+.page-strip .leave { min-height: 40px; padding: 0 8px; font-size: 15px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.page-strip .leave:disabled { opacity: .6; text-decoration: none; }
+.page-strip :focus-visible { outline-color: var(--day); box-shadow: none; }
+.page-strip .selection-tools { margin: 0; gap: 6px; }
+.page-strip .selection-tools button { background: #43294c; }
+.page-strip .selection-tools button[aria-pressed=true] { background: var(--day); }
+.page.out .sheet { opacity: .4; }
+.filing .middle { width: min(48vw, 700px); }
+.filing .single-page { width: 100%; }
+.filing .sheet { width: 100%; max-height: max(380px, 100dvh - 300px); }
+.filing .file-alert { padding: 10px 14px; margin-bottom: 6px; }
+.filing .side > .face { width: 92px; }
+.filing .sentence { font-size: clamp(22px, 2vw, 30px); }
+@media (max-width: 1000px) {
+  .filing .middle { width: 100%; }
+  .filing .sheet { max-height: none; }
+  .filing .side > .face { width: 62px; }
+}
+.region.ghost { border: 3px dashed var(--coral); border-radius: 4px; }
+.region.ghost:hover { background: #ff6b5733; }
+.inside section { margin-top: 20px; }
+.inside h3 { font-size: 19px; line-height: 1.25; }
+.inside section > p { font-size: 15px; margin-top: 2px; }
+.inside li { padding: 8px 0; border-bottom: 1px solid #ddd0e0; overflow-wrap: anywhere; }
+.inside li small { display: block; font-size: 14px; color: #6a5670; }
+.inside q { quotes: none; font-weight: 700; }
+.inside dl { margin: 8px 0 0; font-size: 16px; }
+.inside dl div { display: grid; grid-template-columns: 110px 1fr; gap: 12px; padding: 5px 0; }
+.inside dt { color: #6a5670; }
+.inside dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.inside form { position: sticky; bottom: -28px; margin: 20px -28px -28px; padding: 14px 28px; background: #fff; }
+.inside form .primary { min-height: 48px; padding: 0 22px; font-weight: 700; }
+@media (max-width: 760px) { .inside form { bottom: -18px; margin: 18px -18px -18px; padding: 12px 18px; } }

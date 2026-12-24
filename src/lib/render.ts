@@ -54,13 +54,12 @@ const TELLING: ReadonlySet<Kind> = new Set<Kind>(['name', 'phone', 'email', 'add
  * OCR invents stray glyphs inside solid boxes, so matching the original value matters.
  */
 export function compareExport(
-  after: Segment[], regions: Region[], hidden: ReadonlySet<string>, evidence: string[], allRegions = regions,
+  after: Segment[], regions: Region[], hidden: ReadonlySet<string>, evidence: string[], allRegions = regions, before?: Segment[],
 ): ExportCheck {
   const rows = new Map<number, string>()
   for (const s of after) rows.set(s.row, (rows.get(s.row) ?? '') + norm(s.words.map((w) => w.text).join('')))
   const legible = [...rows.values()]
-  const words = after.flatMap((s) => s.words)
-  const at = (r: Region) => words.filter((w) => {
+  const at = (r: Region, words = after.flatMap((s) => s.words)) => words.filter((w) => {
     const cx = w.box.x + w.box.w / 2, cy = w.box.y + w.box.h / 2
     return cx > r.box.x - 4 && cx < r.box.x + r.box.w + 4 && cy > r.box.y - 4 && cy < r.box.y + r.box.h + 4
   }).map((w) => w.text).join(' ')
@@ -72,16 +71,37 @@ export function compareExport(
     }
     return !!norm(r.text) && norm(value) === norm(r.text)
   }
+  // OCR can stumble over small print. Reading the same as on the untouched page shows that nothing was lost.
+  const unchanged = (r: Region) => {
+    if (!before) return false
+    const value = norm(at(r))
+    return !!value && value === norm(at(r, before.flatMap((s) => s.words)))
+  }
   return {
     leaked: allRegions.filter((r) => hidden.has(r.id) && TELLING.has(r.kind) && norm(r.text).length >= 4 && legible.some((t) => t.includes(norm(r.text)))),
-    lost: regions.filter((r) => evidence.includes(r.id) && (hidden.has(r.id) || !matches(r))),
+    lost: regions.filter((r) => evidence.includes(r.id) && (hidden.has(r.id) || !(matches(r) || unchanged(r)))),
   }
 }
 
-export async function checkExport(
-  shared: HTMLCanvasElement, regions: Region[], hidden: ReadonlySet<string>, evidence: string[], allRegions = regions,
-) {
-  return compareExport(await readImage(shared), regions, hidden, evidence, allRegions)
+const readings = new WeakMap<HTMLCanvasElement, { key: string; after: Segment[] }>()
+/** Draws a page as it will be shared and reads it. A page whose covers have not changed is not read again. */
+export async function readCopy(image: HTMLCanvasElement, regions: Region[], hidden: ReadonlySet<string>, onlyVisible = false): Promise<Segment[]> {
+  const key = JSON.stringify([onlyVisible, regions.map((r) => [hidden.has(r.id), r.kind, r.box])])
+  const known = readings.get(image)
+  if (known?.key === key) return known.after
+  const copy = renderShared(image, regions, hidden, onlyVisible)
+  const after = await readImage(copy)
+  copy.width = copy.height = 0
+  readings.set(image, { key, after })
+  return after
+}
+
+/** A finished page of a PDF as a JPEG. The canvas is let go at once, because ten of them are too much for a phone. */
+export async function toJpeg(c: HTMLCanvasElement): Promise<Uint8Array> {
+  const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.92))
+  c.width = c.height = 0
+  if (!blob) throw new Error('This browser could not create the page.')
+  return new Uint8Array(await blob.arrayBuffer())
 }
 
 /** One PNG keeps the reviewed pair together and preserves each screenshot's native pixels. */

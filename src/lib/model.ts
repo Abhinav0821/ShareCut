@@ -5,7 +5,7 @@ export interface Box { x: number; y: number; w: number; h: number }
 export interface Word { text: string; conf: number; box: Box }
 /** Words that sit together on one visual row. */
 export interface Segment { row: number; words: Word[]; box: Box }
-export interface Region { image?: 1 | 2; id: string; kind: Kind; text: string; row: number; box: Box }
+export interface Region { image?: number; id: string; kind: Kind; text: string; row: number; box: Box }
 
 export const union = (boxes: Box[]): Box => {
   const x = Math.min(...boxes.map((b) => b.x))
@@ -31,6 +31,7 @@ export const GUARDED: ReadonlySet<Kind> = new Set<Kind>([
 
 const COVER: Record<Audience, Kind[]> = {
   support: ['ip', 'username'],
+  office: ['ip', 'username', 'order', 'tracking', 'link'],
   friends: ['ip', 'username', 'order', 'tracking'],
   work: ['username', 'order', 'tracking'],
   public: ['ip', 'username', 'order', 'tracking', 'link'],
@@ -47,9 +48,9 @@ export function firstPass(regions: Region[], audience: Audience): Set<string> {
  * The only thing a referee ever receives. Covered text becomes null. If the user chose to leave a raw
  * email, card or key visible, the referee learns that it is visible but not its value.
  */
-export function toDraft(regions: Region[], hidden: ReadonlySet<string>, audience: Audience, claim: string, evidence?: ReadonlySet<string>): Draft {
+export function toDraft(regions: Region[], hidden: ReadonlySet<string>, audience: Audience, claim: string, evidence?: ReadonlySet<string>, pdf = false): Draft {
   return {
-    audience, claim, ...(evidence?.size ? { evidence: [...evidence] } : {}),
+    audience, claim, ...(pdf && { pdf }), ...(evidence?.size ? { evidence: [...evidence] } : {}),
     items: regions.filter((r) => r.kind !== 'manual').map((r) => ({
       ...(r.image ? { image: r.image } : {}), id: r.id, row: r.row, kind: r.kind,
       text: hidden.has(r.id) ? null

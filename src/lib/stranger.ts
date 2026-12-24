@@ -26,7 +26,7 @@ const RULES: [Category, Rule][] = [
       return when.length ? [{ claim: `Someone was home at ${when[0]!.text}.`, confidence: 0.75, clues: [...when.map((t) => t.id), w.id] }] : []
     })
   }],
-  ['routine', (v) => says(v, /\b(?:every|usually|always)\b.*\b(?:mon|tue|wed|thu|fri|sat|sun|day|week|morning|evening|night)/i)
+  ['routine', (v) => says(v, /\b(?:every|usually|always)\b.*\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?s?|(?:week)?days?|weeks?|weekends?|mornings?|evenings?|nights?)\b/i)
     .map((i) => ({ claim: `They have a pattern: “${clip(i.text!)}”`, confidence: 0.75, clues: [i.id] }))],
   ['workplace', (v) => says(v, /\b(?:my (?:office|boss|manager|school|class|work)|at (?:work|school|uni)|works? at)\b/i)
     .map((i) => ({ claim: `This hints at where they work or study: “${clip(i.text!)}”`, confidence: 0.68, clues: [i.id] }))],
@@ -42,5 +42,5 @@ const RULES: [Category, Rule][] = [
 
 export function localStranger(draft: Draft): Finding[] {
   const visible = draft.items.filter((i) => i.text !== null)
-  return [...linkedFindings(visible), ...RULES.flatMap(([category, rule]) => rule(visible).map((f) => ({ category, ...f })))]
+  return [...linkedFindings(visible, draft.pdf), ...RULES.flatMap(([category, rule]) => rule(visible).map((f) => ({ category, ...f })))]
 }

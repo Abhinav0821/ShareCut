@@ -1,19 +1,20 @@
 import { z } from 'zod'
-import { AUDIENCES, CATEGORIES, KINDS, TEXT_AUDIENCES } from './types.ts'
+import { AUDIENCES, CATEGORIES, KINDS, MAX_ITEMS, TEXT_AUDIENCES } from './types.ts'
 
 const id = z.string().regex(/^[a-z]\d{1,4}$/)
 
 export const DraftSchema = z.object({
+  pdf: z.boolean().optional(),
   audience: z.enum(AUDIENCES),
   claim: z.string().trim().min(1).max(200),
-  evidence: z.array(id).max(400).optional(),
+  evidence: z.array(id).max(MAX_ITEMS).optional(),
   items: z.array(z.object({
     id,
-    image: z.union([z.literal(1), z.literal(2)]).optional(),
+    image: z.number().int().min(1).max(10).optional(),
     row: z.number().int().min(0).max(10000),
     kind: z.enum(KINDS),
     text: z.string().max(600).nullable(),
-  })).min(1).max(400),
+  })).min(1).max(MAX_ITEMS),
 })
 
 export const FindingsSchema = z.object({

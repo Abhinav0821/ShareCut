@@ -35,7 +35,7 @@ export class RefereeError extends Error {}
 export function approvedEngine(approved: Draft): Engine {
   const allowed = new Map(approved.items.map((item) => [item.id, item]))
   const verify = (draft: Draft) => {
-    if (draft.audience !== approved.audience || draft.claim !== approved.claim ||
+    if (draft.audience !== approved.audience || draft.pdf !== approved.pdf || draft.claim !== approved.claim ||
         draft.items.some((item) => {
           const source = allowed.get(item.id)
           return !source || item.image !== source.image || item.row !== source.row ||

@@ -37,8 +37,8 @@ const amountKey = (text: string) => text.toLowerCase().replace(/[\s,]/g, '')
 function doubleCharge(d: Draft): Verdict {
   const groups = new Map<string, DraftItem[]>()
   for (const i of seen(d)) if (i.kind === 'amount' && payment(rowText(d, i.row))) {
-    // A receipt and a statement can both show one payment, so entries only count within one screenshot.
-    const key = sourceOf(i) + ':' + amountKey(i.text!)
+    // A receipt and a statement can both show one payment, so entries only count within one screenshot. A PDF is one record, however many pages it has.
+    const key = (d.pdf ? 0 : sourceOf(i)) + ':' + amountKey(i.text!)
     const entries = groups.get(key) ?? []
     if (!entries.some((entry) => entry.row === i.row)) groups.set(key, [...entries, i])
   }
@@ -94,7 +94,7 @@ function lateDelivery(d: Draft): Verdict {
   const days = dates.map((i) => dayOf(i.text!))
   if (start === undefined || end === undefined || covered(d, 'date').length ||
       days.some((a) => !a || days.some((b) => !b || !sameDay(a, b)))) return fail(unclear)
-  if (sourceOf(p) !== sourceOf(a) && new Set(dates.map(sourceOf)).size < 2)
+  if (!d.pdf && sourceOf(p) !== sourceOf(a) && new Set(dates.map(sourceOf)).size < 2)
     return fail('The two times are in different screenshots. I need the date in both to know it’s one delivery.')
   if (end <= start) return fail('I can’t confirm this. The delivery time is no later than the promised time.')
   const evidence = seen(d).filter((i) => i.row === p.row || i.row === a.row || i.kind === 'date')
@@ -128,8 +128,52 @@ function meetingChange(d: Draft): Verdict {
   return { satisfied: true, say: `The announcement shows the new time, ${first.replace(/[.,;!?]+$/, '')}.`, reliedOn: ids([...changed, ...latest.filter((t) => t !== undefined)]), needs: [] }
 }
 
+/** An office needs to know whose document it is. Uncovering a name is the user's choice alone. */
+function withOwner(d: Draft, v: Verdict): Verdict {
+  if (d.audience !== 'office' || seen(d).some((i) => i.kind === 'name')) return v
+  const names = covered(d, 'name')
+  if (!names.length) return v
+  return {
+    ...v, satisfied: false, say: v.satisfied ? `${v.say} I still need to see whose document this is.` : v.say,
+    needs: [...v.needs, { id: names[0]!.id, why: 'to see whose document this is' }],
+  }
+}
+
+const PAY = /\b(?:net|gross|basic|total|monthly|annual|take[- ]home)\s+(?:pay|salary|income|earnings|wages?|compensation)\b|\bsalary\b|\btake[- ]home\b|\bwages?\b|\bctc\b/i
+/** The row that counts is the one named best: what arrives, then what was earned. */
+const rank = (text: string) => (/\b(?:net|take[- ]home)\b/i.test(text) ? 0 : /\b(?:gross|total|annual)\b/i.test(text) ? 1 : 2)
+
+function income(d: Draft): Verdict {
+  const rows = [...new Set(d.items.filter((i) => i.kind === 'amount').map((i) => i.row))]
+    .filter((r) => PAY.test(rowText(d, r))).sort((a, b) => rank(rowText(d, a)) - rank(rowText(d, b)))
+  const best = rows.find((r) => seen(d).some((i) => i.row === r && i.kind === 'amount'))
+  if (best === undefined) return withOwner(d, {
+    satisfied: false, say: 'I can’t see an amount labeled as pay or salary.', reliedOn: [],
+    needs: covered(d, 'amount').filter((i) => rows.includes(i.row)).map((i) => ({ id: i.id, why: 'it may be your pay' })),
+  })
+  const row = seen(d).filter((i) => i.row === best)
+  const period = seen(d).filter((i) => i.kind === 'date' && /\b(?:pay(?:ment)?|period|month|issued)\b/i.test(rowText(d, i.row)))
+  const dated = period.flatMap((p) => seen(d).filter((i) => i.row === p.row))
+  const amount = row.find((i) => i.kind === 'amount')!
+  return withOwner(d, { satisfied: true, say: `I can read “${clip(row.map((i) => i.text).join(' '))}”.`, reliedOn: [...new Set(ids([...row.filter((i) => i.kind === 'text'), amount, ...dated]))], needs: [] })
+}
+
+const SENT = /\b(?:paid|payment|transfer(?:red)?|sent|debited|rent|standing order|direct debit|neft|imps|rtgs|upi)\b/i
+const isPayment = (text: string) => SENT.test(text) && !/\b(?:pending|failed|declined|unpaid|due|refund|reversed|total)\b/i.test(text)
+function paid(d: Draft): Verdict {
+  const entries = seen(d).filter((i) => i.kind === 'amount' && isPayment(rowText(d, i.row)))
+  const rows = [...new Set(entries.map((i) => i.row))]
+  if (!rows.length) return withOwner(d, {
+    satisfied: false, say: 'I can’t see a completed payment.', reliedOn: [],
+    needs: covered(d, 'amount').filter((i) => SENT.test(rowText(d, i.row))).map((i) => ({ id: i.id, why: 'it may be the payment' })),
+  })
+  if (rows.length > 1) return { satisfied: false, say: `I can see ${rows.length} payments. Choose Keep this visible and tap the one you mean.`, reliedOn: [], needs: [] }
+  const row = seen(d).filter((i) => i.row === rows[0])
+  return withOwner(d, { satisfied: true, say: `I can read the payment of ${entries[0]!.text}.`, reliedOn: ids(row.filter((i) => ['text', 'amount', 'date'].includes(i.kind))), needs: [] })
+}
+
 function whatWasSaid(): Verdict {
-  return { satisfied: false, say: 'Choose Keep this visible, then tap the message you want to show.', reliedOn: [], needs: [] }
+  return { satisfied: false, say: 'Choose Keep this visible, then tap what you want to show.', reliedOn: [], needs: [] }
 }
 
 const clip = (s: string) => (s.length > 60 ? `${s.slice(0, 58)}…` : s)
@@ -138,6 +182,8 @@ export const CLAIMS: Claim[] = [
   { id: 'double', label: 'I was charged twice', judge: doubleCharge },
   { id: 'error', label: 'the app shows an error', judge: errorShown },
   { id: 'cost', label: 'what it cost', judge: costSplit },
+  { id: 'income', label: 'what I earn', judge: income },
+  { id: 'paid', label: 'I made a payment', judge: paid },
   { id: 'late', label: 'it arrived late', judge: lateDelivery },
   { id: 'meeting', label: 'the meeting time changed', judge: meetingChange },
   { id: 'said', label: 'what was said', judge: whatWasSaid },
@@ -154,7 +200,11 @@ export function judgeCustom(d: Draft): Verdict {
     : { satisfied: false, say: 'I can’t match your words to anything visible. Check it yourself, or switch to the Gemini referees.', reliedOn: [], needs: [] }
 }
 
-export function guessClaim(regions: Region[]): string {
+export function guessClaim(regions: Region[], pdf = false): string {
+  const line = (row: number) => regions.filter((r) => r.row === row).map((r) => r.text).join(' ')
+  // A statement often has equal payments, so in a PDF they are no sign of a double charge.
+  if (pdf && regions.some((r) => r.kind === 'amount' && PAY.test(line(r.row)) && rank(line(r.row)) < 2)) return 'income'
+  if (pdf && regions.some((r) => r.kind === 'amount' && isPayment(line(r.row)))) return 'paid'
   if (regions.some((r) => /\b(?:promised|expected)\b/i.test(r.text)) && regions.some((r) => /\b(?:arrived|delivered)\b/i.test(r.text))) return 'late'
   if (regions.some((r) => r.image === 2) && regions.some((r) => announces(r.text)) && regions.some((r) => r.kind === 'time')) return 'meeting'
   if (regions.some((r) => r.kind === 'error')) return 'error'
@@ -166,4 +216,4 @@ export function guessClaim(regions: Region[]): string {
 }
 
 export const guessAudience = (claimId: string): Audience =>
-  claimId === 'error' ? 'work' : claimId === 'double' || claimId === 'late' ? 'support' : claimId === 'said' || claimId === 'meeting' ? 'public' : 'friends'
+  claimId === 'income' || claimId === 'paid' ? 'office' : claimId === 'error' ? 'work' : claimId === 'double' || claimId === 'late' ? 'support' : claimId === 'said' || claimId === 'meeting' ? 'public' : 'friends'

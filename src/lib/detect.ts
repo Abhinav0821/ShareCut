@@ -168,3 +168,23 @@ export function detect(segments: Segment[]): Region[] {
   }
   return out
 }
+
+/**
+ * The balances of a bank statement are named once, at the top of their column. Each amount below that heading
+ * says how much money somebody has. Later pages often repeat the table without the heading.
+ */
+export function markBalances(pages: readonly Region[][]): Region[][] {
+  let column: { x: number; end: number } | undefined
+  return pages.map((regions) => {
+    const heading = regions.find((r) => /^(?:(?:running|closing|available|ledger)\s+)?balance(?:\s*\(?[$€£¥₹A-Z]{0,4}\)?)?$/i.test(r.text) &&
+      new Set(regions.filter((o) => o.row === r.row && o.kind !== 'amount')).size >= 3)
+    if (heading) column = { x: heading.box.x, end: heading.box.x + heading.box.w }
+    if (!column) return regions
+    const { x, end } = column
+    const below = regions.filter((r) => r.kind === 'amount' && (!heading || r.box.y > heading.box.y) && r.box.x < end && r.box.x + r.box.w > x)
+    // Without its heading a column must at least look like one.
+    if (!heading && below.length < 3) return regions
+    const ids = new Set(below.map((r) => r.id))
+    return regions.map((r) => (ids.has(r.id) ? { ...r, kind: 'balance' as const } : r))
+  })
+}

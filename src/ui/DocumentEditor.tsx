@@ -21,7 +21,7 @@ export function DocumentEditor({ shot }: { shot: Shot }) {
 
   useEffect(() => {
     let active = true
-    hasCode(shot.image).then((found) => {
+    hasCode(shot.images[0]!).then((found) => {
       if (active) setCode(found ? 'A QR code or barcode was found. It stays out of your copy.' : 'The copy excludes QR codes and barcodes.')
     }).catch(() => { if (active) setCode('Code detection was unavailable. Only selected text goes into the copy.') })
     return () => { active = false }
@@ -30,9 +30,9 @@ export function DocumentEditor({ shot }: { shot: Shot }) {
   useEffect(() => {
     if (!showSource) return
     const canvas = original.current!
-    canvas.width = shot.image.width
-    canvas.height = shot.image.height
-    canvas.getContext('2d')!.drawImage(shot.image, 0, 0)
+    canvas.width = shot.images[0]!.width
+    canvas.height = shot.images[0]!.height
+    canvas.getContext('2d')!.drawImage(shot.images[0]!, 0, 0)
   }, [showSource, shot])
 
   useEffect(() => {

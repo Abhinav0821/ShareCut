@@ -2,7 +2,10 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } fr
 import { KIND_LABEL, type Box, type Region } from '../lib/model.ts'
 import { pad } from '../lib/render.ts'
 
-export function Sheet({ image, regions, hidden, proof, clues, drawing, selecting, keepOnly, readOnly, onToggle, onDraw }: {
+export function Sheet({ image, regions, hidden, proof, clues, drawing, selecting, keepOnly, readOnly, ghosts = [], onGhost, onToggle, onDraw }: {
+  /** Places where the file holds words that the page does not show. */
+  ghosts?: Box[]
+  onGhost?: () => void
   selecting: boolean
   keepOnly: boolean
   image: HTMLCanvasElement; regions: Region[]; hidden: ReadonlySet<string>; proof: ReadonlySet<string>; clues: ReadonlySet<string>
@@ -57,6 +60,10 @@ export function Sheet({ image, regions, hidden, proof, clues, drawing, selecting
               onClick={() => onToggle(r.id)} />
           )
         })}
+        {ghosts.map((b, i) => (
+          <button key={`ghost${i}`} type="button" className="region ghost" disabled={drawing || selecting} style={place({ x: b.x - 6, y: b.y - 6, w: b.w + 12, h: b.h + 12 })}
+            aria-label="Hidden words are stored here. See what’s inside" title="Hidden words are stored here" onClick={onGhost} />
+        ))}
         {drag && <div className="region tape" style={place(drag.box)} />}
       </div>
     </div>

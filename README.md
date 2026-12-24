@@ -30,6 +30,26 @@ Choose **ShareCut Text**, or paste a conversation on the home page, to share a c
 
 Everything above runs on the device. Gemini is optional. ShareCut replaces recognised names in the Gemini preview, including in locked quotes and your own point. Review the preview for missed details. Changed drafts require fresh approval. Its Stranger suggests vaguer wording for clues that survive, and its Recipient looks for subtler shifts of meaning.
 
+## ShareCut PDF
+
+Choose **ShareCut PDF**, or drop a PDF on the home page. **Try a PDF** opens a payslip that was "redacted" by drawing a black box; the same file is in [docs/sample-payslip.pdf](docs/sample-payslip.pdf).
+
+**First it checks the file.** What a PDF contains and what it shows can differ. ShareCut draws each page with and without its text. A word whose removal changes nothing on the page is hidden, and ShareCut shows it to you:
+
+- words under a box, a picture or a printed label, and scans with a shape drawn on top
+- text in the colour of the page, including instructions written for an AI that reads the file
+- text outside the edge of a cropped page
+- an earlier version of the file left inside it
+- comments, hidden form fields, attached files, links, and details such as the author
+
+The unseen search text of an ordinary scan is recognised and not reported.
+
+**Then it makes a clean copy.** Pick who it is for, such as a landlord or bank, and what it should show. The referees read all pages together, so a job title on page 1 and a workplace on page 2 count as one clue. Covering a detail covers it on every page, and pages can be left out. **Save PDF** builds a new file with one flat picture per page, then opens that file to confirm that it has no text, comments or author.
+
+A password is used once, on the device. Long files are checked ten pages at a time. The copy has no selectable text, and a digital signature does not survive.
+
+On Android, an installed ShareCut also appears in the share menu for pictures, PDFs and text. Browsers on iPhone do not support that.
+
 ## The problem
 
 People share screenshots to prove things: a double charge, a crash, what somebody said. Redaction tools look for formats such as emails and phone numbers. That leaves two gaps:
@@ -68,8 +88,9 @@ If the proof itself is revealing, such as an order number support needs, ShareCu
 
 ## Privacy you can check
 
-- The screenshot is never uploaded, in either mode. There is no upload endpoint.
-- The page's Content Security Policy only allows connections to its own server. OCR files and fonts are self-hosted.
+- The screenshot or PDF is never uploaded, in either mode. There is no upload endpoint. A file from the share menu is handed over on the phone and removed as soon as the page opens it.
+- Hidden text found in a PDF is shown only to you. It is never part of what Gemini receives.
+- The page's Content Security Policy only allows connections to its own server. OCR files, the PDF reader and fonts are self-hosted.
 - Covered words are replaced by `null` before a request is built. The server separately rejects drafts containing an email, full card number or API key.
 - The server does not log or store drafts. Gemini's answers stay in memory for 10 minutes so repeated questions are not asked twice.
 - Exports are redrawn with solid boxes, which also drops metadata such as GPS.
@@ -116,6 +137,8 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 - A clean result means *our* Stranger found nothing. It is not a guarantee.
 - OCR is English only and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
 - ShareCut Text reads English. Its meaning check knows common function words and will miss sarcasm, idiom and subtle shifts, so read the result once. Nicknames and unusual names may need a tap.
+- The PDF check compares pictures of the page, so very unusual files can fool it. It does not look for scripts, and it checks only the pages you open.
+- Gemini checks up to 600 pieces of text at once. For a longer PDF, leave out the pages you don't need or use the on-device rules.
 - Faces and photos are covered as whole areas when detected, and grey images can be missed.
 - With a claim in your own words, the on-device Recipient can only match keywords.
 
@@ -124,6 +147,7 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 ```
 src/lib     detection, referees, negotiation, rendering
 src/lib/text  reading chats, replacing people, comparing meaning
+src/lib/pdf   reading PDFs, finding hidden text, writing the clean copy
 src/ui      the interface
 server      Hono API, Gemini referees, limits and budget
 shared      types, schemas and patterns used on both sides
@@ -131,4 +155,4 @@ eval        benchmark
 tests       tests
 ```
 
-Built with React, Vite, Hono, Tesseract.js, ZXing and the Google Gen AI SDK. The code was written with help from Claude Code.
+Built with React, Vite, Hono, Tesseract.js, PDF.js, ZXing and the Google Gen AI SDK. The code was written with help from Claude Code.
