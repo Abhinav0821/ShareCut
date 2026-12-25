@@ -31,3 +31,18 @@ export function samplePdf(): Uint8Array<ArrayBuffer> {
     '<</Author(Rosa Osei)/Title(payslip_nov_MayaF_final2.docx)/Creator(Microsoft Word)>>',
   ], '/Info 10 0 R')
 }
+
+/** One payslip for the mixed set. Its name has a black box on top, and the words are still underneath. */
+export function samplePayslip(): Uint8Array<ArrayBuffer> {
+  const page = '0.16 0.09 0.19 rg 0 772 595 70 re f\n' + text(60, 798, 'Larkfield Foods', 22, 'B', '1 1 1') +
+    text(60, 725, 'Payslip, November 2026', 20, 'B') +
+    row(680, 'Name', 'Maya Fernandes') + '0 0 0 rg 244 673 140 21 re f\n' + row(652, 'Job title', 'Night baker') + row(624, 'Site', 'Elm Street') + row(596, 'Pay date', '28 Nov 2026') + rule(578) +
+    row(548, 'Basic salary', '$3,900.00') + row(520, 'Night allowance', '$250.00') + row(492, 'Tax and insurance', '-$830.00') + rule(476) +
+    row(446, 'Net pay', '$3,320.00', 'B') + rule(428)
+  return assemble([
+    '<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Count 1/Kids[3 0 R]>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 400 595 842]/Resources<</Font<</R 4 0 R/B 5 0 R>>>>/Contents 6 0 R>>',
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>',
+    ['', Uint8Array.from(page, (c) => c.charCodeAt(0) & 255)],
+  ])
+}

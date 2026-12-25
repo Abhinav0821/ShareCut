@@ -221,20 +221,22 @@ async function readFileDetails(doc: PDFDocumentProxy, bytes: Uint8Array<ArrayBuf
   return { about, leaks, versions }
 }
 
-export async function openPdf(file: Blob, opts: { password?: string; first?: number }, progress: (n: number, page: number, of: number) => void, wanted: () => boolean): Promise<OpenedPdf> {
+/** `room` is set when other files are open too: it limits the pages, and memory is shared with those files. */
+export async function openPdf(file: Blob, opts: { password?: string; first?: number; room?: number }, progress: (n: number, page: number, of: number) => void, wanted: () => boolean): Promise<OpenedPdf> {
   if (file.size > MAX_BYTES) throw new Error('That PDF is too large. The limit is 60 MB.')
   const bytes = new Uint8Array(await file.arrayBuffer())
   const doc = await load(bytes, opts.password)
   try {
     const total = doc.numPages
-    if (total > MAX_PAGES && !opts.first) throw new LongPdf(total)
+    const room = opts.room ?? MAX_PAGES
+    if (total > room && !opts.first) throw new LongPdf(total)
     const first = Math.min(Math.max(1, Math.floor(opts.first ?? 1)), total)
-    const count = Math.min(MAX_PAGES, total - first + 1)
+    const count = Math.min(room, total - first + 1)
     const { about, leaks, versions } = await readFileDetails(doc, bytes, opts.password)
     const pages: PdfPage[] = [], links: string[] = []
     for (let i = 0; i < count && wanted(); i++) {
       progress(i / count, i + 1, count)
-      const got = await readPage(doc, first + i, i + 1, count, (n) => progress((i + n) / count, i + 1, count))
+      const got = await readPage(doc, first + i, i + 1, opts.room === undefined ? count : MAX_PAGES, (n) => progress((i + n) / count, i + 1, count))
       pages.push(got.page); leaks.push(...got.leaks); links.push(...got.links)
     }
     return { pages, first, total, report: { leaks, about, links: [...new Set(links)], scope: { first, count: pages.length, total, versions, comparedPages: MAX_COMPARED } } }

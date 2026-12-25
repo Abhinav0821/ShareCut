@@ -432,9 +432,6 @@ dialog form button:first-child { padding: 0 14px; font-weight: 600; min-height: 
 }
 
 /* PDF */
-.modes .wide { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; column-gap: 12px; padding-bottom: 8px; }
-.modes .wide p { grid-row: 2; }
-.modes .wide button:last-child { grid-row: 1 / 3; grid-column: 2; align-self: center; margin: 0; white-space: nowrap; }
 .reading .stage { font-size: 15px; font-weight: 500; margin-top: 8px; }
 .pdf-ask { padding-bottom: 8px; }
 .dropsheet > .pdf-ask { padding-top: 26px; }
@@ -487,3 +484,21 @@ dialog form button:first-child { padding: 0 14px; font-weight: 600; min-height: 
 .inside form { position: sticky; bottom: -28px; margin: 20px -28px -28px; padding: 14px 28px; background: #fff; }
 .inside form .primary { min-height: 48px; padding: 0 22px; font-weight: 700; }
 @media (max-width: 760px) { .inside form { bottom: -18px; margin: 18px -18px -18px; padding: 12px 18px; } }
+
+/* Mixed set */
+.pair-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 8px; }
+.mixed .page-strip > div button { padding: 0 10px; white-space: nowrap; }
+.mixed .page-strip > div .marked { padding-right: 18px; }
+.add-chat textarea { width: 100%; flex: 1 0 100%; font: inherit; color: inherit; padding: 12px; margin-top: 12px; border: 2px solid var(--ink); border-radius: 8px; resize: vertical; }
+dialog form.add-chat { flex-wrap: wrap; }
+dialog form.add-chat button { padding: 0 14px; font-weight: 600; min-height: 48px; }
+.save-files ul { margin: 14px 0 6px; }
+.save-files li { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid #ddd0e0; }
+.save-files li div { flex: 1; }
+.save-files small { display: block; font-size: 14px; line-height: 1.3; }
+.save-files li button { min-height: 44px; padding: 0 14px; font-weight: 700; background: #fff4d4; border-radius: 8px; }
+.save-files [role=status] { min-height: 26px; font-size: 15px; font-weight: 600; }
+@media (max-width: 680px) {
+  .mixed .page-strip > div:first-child { flex-wrap: nowrap; width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  .mixed .page-strip > div:first-child button { flex: none; }
+}

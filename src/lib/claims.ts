@@ -1,6 +1,6 @@
 import type { Audience, Draft, DraftItem, Verdict } from '../../shared/types.ts'
 import type { Region } from './model.ts'
-import { sourceOf } from './together.ts'
+import { fileOf, sourceOf } from './together.ts'
 import { clockValue, dayOf, sameDay, sameClock } from './when.ts'
 
 export interface Claim {
@@ -37,8 +37,8 @@ const amountKey = (text: string) => text.toLowerCase().replace(/[\s,]/g, '')
 function doubleCharge(d: Draft): Verdict {
   const groups = new Map<string, DraftItem[]>()
   for (const i of seen(d)) if (i.kind === 'amount' && payment(rowText(d, i.row))) {
-    // A receipt and a statement can both show one payment, so entries only count within one screenshot. A PDF is one record, however many pages it has.
-    const key = (d.pdf ? 0 : sourceOf(i)) + ':' + amountKey(i.text!)
+    // A receipt and a statement can both show one payment, so entries only count within one file. A PDF is one record, however many pages it has.
+    const key = fileOf(d, i) + ':' + amountKey(i.text!)
     const entries = groups.get(key) ?? []
     if (!entries.some((entry) => entry.row === i.row)) groups.set(key, [...entries, i])
   }
@@ -51,11 +51,11 @@ function doubleCharge(d: Draft): Verdict {
     })
   }
   const missing = covered(d, 'amount')
-  const keys = [...groups.keys()].map((key) => key.slice(2))
+  const keys = [...groups.keys()].map((key) => key.slice(key.indexOf(':') + 1))
   const once = new Set(keys).size < keys.length
   return withReference(d, {
     satisfied: false,
-    say: once ? 'Each screenshot shows this amount once. That could be one payment seen twice.' : 'I can’t confirm this. I need two distinct payment entries with matching amounts.',
+    say: once ? (d.files ? 'Each file' : 'Each screenshot') + ' shows this amount once. That could be one payment seen twice.' : 'I can’t confirm this. I need two distinct payment entries with matching amounts.',
     reliedOn: ids(pair ?? []), needs: missing.map((i) => ({ id: i.id, why: 'it may be the second charge' })),
   })
 }
@@ -94,8 +94,8 @@ function lateDelivery(d: Draft): Verdict {
   const days = dates.map((i) => dayOf(i.text!))
   if (start === undefined || end === undefined || covered(d, 'date').length ||
       days.some((a) => !a || days.some((b) => !b || !sameDay(a, b)))) return fail(unclear)
-  if (!d.pdf && sourceOf(p) !== sourceOf(a) && new Set(dates.map(sourceOf)).size < 2)
-    return fail('The two times are in different screenshots. I need the date in both to know it’s one delivery.')
+  if (fileOf(d, p) !== fileOf(d, a) && new Set(dates.map(sourceOf)).size < 2)
+    return fail(`The two times are in different ${d.files ? 'files' : 'screenshots'}. I need the date in both to know it’s one delivery.`)
   if (end <= start) return fail('I can’t confirm this. The delivery time is no later than the promised time.')
   const evidence = seen(d).filter((i) => i.row === p.row || i.row === a.row || i.kind === 'date')
   return withReference(d, { satisfied: true, say: `Delivered at ${a.text}, after the promised ${p.text}.`, reliedOn: ids(evidence), needs: [] })

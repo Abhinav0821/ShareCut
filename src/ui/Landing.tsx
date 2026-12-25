@@ -18,18 +18,21 @@ function Thumb({ sample }: { sample: Sample }) {
   return <canvas ref={ref} aria-hidden="true" />
 }
 
-export function Landing({ onFile, onPair, onSample, onText, busy, progress, stage, prompt, error }: {
+export function Landing({ onFile, onFiles, onPair, onSample, onText, busy, progress, stage, prompt, error }: {
   /** Which page of a PDF is being read. */
   stage: string
   /** A question about a PDF, shown in place of the choices. */
   prompt?: ReactNode
   onPair: (files: Blob[]) => void
+  /** One file or several of any kind. */
+  onFiles: (files: Blob[]) => void
   /** Opens ShareCut Text, empty or with a conversation. */
   onText: (text: string) => void
   onFile: (f: Blob, document?: boolean) => void; onSample: (id: string) => void; busy: boolean; progress: number; error: string
 }) {
   const pair = useRef<HTMLInputElement>(null)
   const doc = useRef<HTMLInputElement>(null)
+  const mix = useRef<HTMLInputElement>(null)
   const pdf = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLInputElement>(null)
   return (
@@ -65,25 +68,32 @@ export function Landing({ onFile, onPair, onSample, onText, busy, progress, stag
                 <p>A chat, with the people replaced.</p>
                 <button onClick={() => onText(TEXT_SAMPLE)}>Try a chat</button>
               </div>
-              <div className="wide">
+              <div>
                 <button aria-label="ShareCut PDF" onClick={() => pdf.current?.click()}>PDF</button>
-                <p>Finds what a black box left behind, then makes a clean copy.</p>
+                <p>Finds what a black box left behind.</p>
                 <button onClick={() => onSample('pdf')}>Try a PDF</button>
+              </div>
+              <div>
+                <button aria-label="ShareCut Mix" onClick={() => mix.current?.click()}>Mix</button>
+                <p>Pictures, PDFs and chats, checked as one.</p>
+                <button onClick={() => onSample('mix')}>Try a mix</button>
               </div>
             </div>
             <input ref={pair} type="file" accept="image/*" multiple hidden aria-label="Choose two screenshots"
               onChange={(e) => { if (e.target.files?.length) onPair([...e.target.files]); e.target.value = '' }} />
             <input ref={pdf} type="file" accept="application/pdf,.pdf" hidden aria-label="Choose a PDF"
               onChange={(e) => { const file = e.target.files?.[0]; if (file) onFile(file); e.target.value = '' }} />
+            <input ref={mix} type="file" accept="image/*,application/pdf,.pdf,text/plain,.txt" multiple hidden aria-label="Choose up to 10 files"
+              onChange={(e) => { if (e.target.files?.length) onFiles([...e.target.files]); e.target.value = '' }} />
             <div className="doc-links">
               <button onClick={() => doc.current?.click()}>ID &amp; Documents</button>
               <button onClick={() => onSample('document')}>Try a sample ID</button>
             </div>
             <input ref={doc} type="file" accept="image/*,application/pdf,.pdf" hidden aria-label="Choose a document image"
               onChange={(e) => { const file = e.target.files?.[0]; if (file) onFile(file, true); e.target.value = '' }} />
-            <p className="hint"><span className="desk">Or drop or paste a screenshot, PDF or chat. </span>Your file never leaves your device.</p>
-            <input ref={input} id="file" type="file" accept="image/*,application/pdf,.pdf" multiple hidden aria-label="Choose a screenshot"
-              onChange={(e) => { const files = [...(e.target.files ?? [])]; if (files.length > 1) onPair(files); else if (files[0]) onFile(files[0]); e.target.value = '' }} />
+            <p className="hint"><span className="desk">Or drop or paste screenshots, PDFs and chats. </span>Your files never leave your device.</p>
+            <input ref={input} id="file" type="file" accept="image/*,application/pdf,.pdf,text/plain,.txt" multiple hidden aria-label="Choose a screenshot"
+              onChange={(e) => { if (e.target.files?.length) onFiles([...e.target.files]); e.target.value = '' }} />
             {error && <p className="problem" role="alert">{error}</p>}
             <div className="samples">
               <p>Just looking? Try one of these</p>

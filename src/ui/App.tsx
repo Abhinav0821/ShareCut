@@ -9,10 +9,13 @@ import { Landing } from './Landing.tsx'
 import { Sheet } from './Sheet.tsx'
 import { TogetherReview } from './TogetherReview.tsx'
 import { acrossImages, sourceOf } from '../lib/together.ts'
-import { copyIsClean } from '../lib/pdf/open.ts'
+import { MAX_PAGES, copyIsClean } from '../lib/pdf/open.ts'
 import { writePictures, type FlatPage } from '../lib/pdf/file.ts'
 import { pageRange } from '../lib/pdf/report.ts'
 import { PageStrip, PdfFindings, PdfPrompt } from './PdfPanel.tsx'
+import { chatText } from '../lib/chat.ts'
+import { fileLabel, fileNumbers, isChat, saveName, startOf } from '../lib/fileset.ts'
+import { AddFiles, SaveFiles, type Ready } from './SetPanel.tsx'
 import { takeShared } from '../lib/shared.ts'
 import { TextEditor } from './TextEditor.tsx'
 import { OWN_WORDS, useShareCut } from './useShareCut.ts'
@@ -30,7 +33,6 @@ export function App() {
   const [view, setView] = useState<number>() // undefined: live; -1: original; n: round n
   const [note, setNote] = useState('')
   const [dropping, setDropping] = useState(false)
-  const secondFile = useRef<HTMLInputElement>(null)
   const [link, setLink] = useState<Finding>()
   const consent = useRef<HTMLDialogElement>(null)
   const explanation = useRef<HTMLDialogElement>(null)
@@ -39,55 +41,74 @@ export function App() {
   const [selecting, setSelecting] = useState(false)
   const [tools, setTools] = useState(false)
   const pdf = shot?.pdf
-  const paired = !!shot && !pdf && shot.images.length > 1
-  /** The page on screen, when a PDF is open. */
+  const files = shot?.files
+  /** Shown one page at a time: a PDF, or a mixed set. */
+  const paged = !!(pdf ?? files)
+  const paired = !!shot && !paged && shot.images.length > 1
+  /** The page on screen, when a PDF or a set is open. */
   const [current, setCurrent] = useState(1)
-  const [inside, setInside] = useState(false)
+  /** Which PDF's findings are open. */
+  const [inside, setInside] = useState<number>()
+  const [ready, setReady] = useState<Ready[]>()
   const [saving, setSaving] = useState(false)
-  const approved = toDraft(s.regions, s.covered, s.audience, s.claim, s.edit.evidence, !!pdf)
+  const approved = toDraft(s.regions, s.covered, s.audience, s.claim, s.edit.evidence, !!pdf, files && fileNumbers(files))
+
+  /** Two pictures stay side by side. Any other mix becomes a set. */
+  const openFiles = (files: Blob[]) => {
+    if (files.length === 1) {
+      if (isChat(files[0]!)) void files[0]!.text().then(setText)
+      else void openFile(files[0]!)
+    } else if (files.length === 2 && files.every((f) => f.type.startsWith('image/'))) s.openPair(files)
+    else if (files.length) void s.openSet(files)
+  }
+  const addFiles = (files: Blob[]) => {
+    if (shot && !paged && shot.images.length === 1 && files.length === 1 && files[0]!.type.startsWith('image/')) void s.addSecond(files[0]!)
+    else void s.addFiles(files)
+  }
 
   useEffect(() => {
     void takeShared().then(async (files) => {
       if (!files) return
       if (!files.length) s.setError('That didn’t arrive. Open ShareCut and choose the file here.')
-      else if (files.length > 1) s.openPair(files)
-      else if (files[0]!.type.startsWith('text/')) setText(await files[0]!.text())
-      else await openFile(files[0]!)
+      else openFiles(files)
     }).catch(() => s.setError('That didn’t arrive. Open ShareCut and choose the file here.'))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const receive = (files: File[]) => {
+    const receive = (files: Blob[]) => {
       if (document.querySelector('dialog[open]') || s.reading || s.asking || !files.length) return
-      if (shot?.pdf) { s.setError('Start a new review to open another file.'); return }
-      if (shot && !shot.document && shot.images.length > 1) { s.setError('Remove the second screenshot or start a new review first.'); return }
-      if (files.length > 1 && shot) { s.setError('Add one screenshot at a time or start a new review.'); return }
-      if (files.length > 1) s.openPair(files)
-      else if (shot && !shot.document) void s.addSecond(files[0]!)
-      else void openFile(files[0]!, !!shot?.document)
+      if (shot?.document) void openFile(files[0]!, true)
+      else if (shot) addFiles(files)
+      else openFiles(files)
     }
     const paste = (e: ClipboardEvent) => {
       if (document.querySelector("dialog[open]")) return
-      const files = [...(e.clipboardData?.files ?? [])].filter((x) => x.type.startsWith('image/') || x.type === 'application/pdf')
+      const files = [...(e.clipboardData?.files ?? [])].filter((x) => x.type.startsWith('image/') || x.type === 'application/pdf' || isChat(x))
       if (text !== undefined) return
       if (files.length) { e.preventDefault(); receive(files); return }
       const words = e.clipboardData?.getData('text/plain') ?? ''
-      if (!shot && !s.reading && words.trim() && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); setText(words) }
+      if (s.reading || !words.trim() || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (!shot) { e.preventDefault(); setText(words) }
+      else if (!shot.document && /\S\s*\n\s*\S/.test(words)) { e.preventDefault(); receive([new Blob([words], { type: 'text/plain' })]) }
     }
     const over = (e: DragEvent) => { if (text !== undefined) return; e.preventDefault(); setDropping(true) }
     const leave = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false) }
     const drop = (e: DragEvent) => {
       if (text !== undefined) return
       e.preventDefault(); setDropping(false)
-      const files = [...(e.dataTransfer?.files ?? [])]
-      const chat = !shot && !s.reading && files.length === 1 && (files[0]!.type === 'text/plain' || /\.txt$/i.test(files[0]!.name))
-      if (chat) void files[0]!.text().then(setText)
-      else receive(files)
+      receive([...(e.dataTransfer?.files ?? [])])
     }
     addEventListener('paste', paste); addEventListener('dragover', over); addEventListener('dragleave', leave); addEventListener('drop', drop)
     return () => { removeEventListener('paste', paste); removeEventListener('dragover', over); removeEventListener('dragleave', leave); removeEventListener('drop', drop) }
-  }, [text, openFile, shot, s.reading, s.asking, s.addSecond, s.openPair, s.setError])
-  useEffect(() => { setCurrent(1); setInside(false); setSaving(false) }, [shot])
+  }, [text, openFile, shot, s.reading, s.asking, s.addSecond, s.addFiles])
+  const before = useRef(shot)
+  useEffect(() => {
+    // After adding a file, turn to it.
+    const old = before.current
+    const grown = old && shot && old.images[0] === shot.images[0] && shot.images.length > old.images.length
+    setCurrent(grown ? old.images.length + 1 : 1); setInside(undefined); setSaving(false); setReady(undefined)
+    before.current = shot
+  }, [shot])
   useEffect(() => { setDrawing(false); setSelecting(false); setTools(false); setNote(''); setView(undefined); setFocus(undefined) }, [shot, s.claim, s.audience, s.useGemini])
   useEffect(() => { setNote(''); setFocus(undefined); setPreview(undefined); setWhy(undefined); setLink(undefined) }, [s.edit])
   useEffect(() => {
@@ -110,7 +131,7 @@ export function App() {
   const byId = useMemo(() => new Map(s.edit.regions.map((r) => [r.id, r])), [s.edit.regions])
 
   /** Turns to the page that a region is on. */
-  const turnTo = (id?: string) => { const at = id && pdf && byId.get(id); if (at) setCurrent(sourceOf(at)) }
+  const turnTo = (id?: string) => { const at = id && paged && byId.get(id); if (at) setCurrent(sourceOf(at)) }
 
   const home = () => { setText(undefined); s.close() }
   const header = (
@@ -118,16 +139,17 @@ export function App() {
       <button className="logo" onClick={home} aria-label="ShareCut, start over"><span aria-hidden="true">ShareCut</span><span aria-hidden="true">ShareCut</span></button>
       {paired && <strong className="pair-title">Together</strong>}
       {pdf && <strong className="pair-title">PDF</strong>}
+      {files && <strong className="pair-title">{files.length} files</strong>}
       {text !== undefined && <strong className="pair-title">Text</strong>}
       {text !== undefined && <button className="quiet" onClick={home}>Start over</button>}
-      {shot && <button className="quiet" onClick={s.close}>{pdf ? 'New file' : shot.document ? 'New image' : 'New screenshot'}</button>}
+      {shot && <button className="quiet" onClick={s.close}>{files ? 'New review' : pdf ? 'New file' : shot.document ? 'New image' : 'New screenshot'}</button>}
     </header>
   )
   const veil = dropping && <div className="veil" aria-hidden="true"><p>Drop it here</p></div>
 
   if (text !== undefined) return <>{header}<TextEditor initial={text} /></>
 
-  if (!shot) return <>{header}<Landing onText={setText} onPair={s.openPair} onFile={(f, isDocument) => void openFile(f, isDocument)} onSample={s.openSample} busy={s.reading} progress={s.progress} stage={s.stage}
+  if (!shot) return <>{header}<Landing onText={setText} onPair={s.openPair} onFiles={openFiles} onFile={(f, isDocument) => void openFile(f, isDocument)} onSample={s.openSample} busy={s.reading} progress={s.progress} stage={s.stage}
     prompt={s.question && <PdfPrompt key={s.question.ask} question={s.question} onCancel={s.close} onAnswer={(a) => void s.openPdfFile(s.question!.file, s.question!.isDocument, a)} />} error={s.error} />{veil}</>
 
   if (shot.document) return <>{header}<DocumentEditor shot={shot} />{veil}</>
@@ -154,16 +176,38 @@ export function App() {
     } catch { setNote('This browser wouldn’t copy the picture. Use Save instead.') }
   }
   /** Flattens each page, builds a new file, and then opens that file to make sure nothing else is in it. */
-  const buildPdf = async () => {
+  const buildPdf = async (pages = s.pages, info = pdf!) => {
     const flat: FlatPage[] = []
-    for (const page of s.pages) {
+    for (const page of pages) {
       if (page.skipped) continue
       const { width, height } = page.image
-      flat.push({ width, height, paper: pdf!.pages[page.number - 1]!.paper, jpeg: await toJpeg(renderShared(page.image, page.regions, s.covered, s.edit.keepOnly)) })
+      flat.push({ width, height, paper: info.pages[page.number - pages[0]!.number]!.paper, jpeg: await toJpeg(renderShared(page.image, page.regions, s.covered, s.edit.keepOnly)) })
     }
     const bytes = writePictures(flat)
     if (!await copyIsClean(bytes, flat.length)) throw new Error('unclean')
     return new Blob([bytes], { type: 'application/pdf' })
+  }
+  /** The PDFs that are open, each with the number of its first page in the set. */
+  const pdfs = pdf ? [{ file: 0, start: 1, info: pdf }] : (files ?? []).flatMap((f, i) => (f.pdf ? [{ file: i, start: startOf(files!, i), info: f.pdf }] : []))
+  const here = s.pages[current - 1]?.file ?? 0
+  // On a page of a PDF, only that file is described. Elsewhere, any PDF that holds something it does not show.
+  const described = pdfs.some((p) => p.file === here) ? pdfs.filter((p) => p.file === here) : pdfs.filter((p) => p.info.report.leaks.length)
+  const leaky = pdfs.flatMap(({ start, info }) => (info.report.leaks.length ? info.report.leaks.map((l) => start + (l.image ?? 1) - 1) : []))
+  const ghosts = pdfs.find((p) => p.file === here)
+  /** Makes every file of the set, then shows them ready to send. */
+  const buildSet = async () => {
+    const made: Ready[] = []
+    for (const [i, file] of files!.entries()) {
+      const pages = s.pages.filter((p) => p.file === i), label = fileLabel(files!, i), name = saveName(files!, i)
+      if (pages.every((p) => p.skipped)) continue
+      if (file.kind === 'pdf') made.push({ label, name, blob: await buildPdf(pages, file.pdf!), note: 'I opened the copy: no hidden text, comments or author details.' })
+      else if (file.kind === 'chat') {
+        const words = chatText(pages.map((p, k) => ({ lines: file.lines![k]!, regions: p.regions, skipped: p.skipped })), s.covered, s.edit.keepOnly)
+        made.push({ label, name, blob: new Blob([words], { type: 'text/plain' }), note: 'As text. The people are replaced.' })
+      } else made.push({ label, name, blob: await toBlob(renderShared(pages[0]!.image, pages[0]!.regions, s.covered, s.edit.keepOnly)), note: 'A new picture without location or camera details.' })
+    }
+    if (!made.length) throw new Error('empty')
+    setReady(made)
   }
   const output = () => pdf ? buildPdf() : toBlob(picture())
   const save = async () => {
@@ -184,7 +228,7 @@ export function App() {
       !check ? 'The read-back is still in progress.' : !s.answers.verdict.satisfied ? 'The Recipient could not confirm your point.' : ''
     if (s.reading || s.asking || saving) return
     if (s.pages.every((p) => p.out)) {
-      setNote('Every page is left out. Put at least one back.')
+      setNote(files ? 'Everything is left out. Put at least one page back.' : 'Every page is left out. Put at least one back.')
       return
     }
     if (s.edit.keepOnly && !s.edit.evidence.size) {
@@ -202,7 +246,7 @@ export function App() {
       if (!window.confirm(message + ' Export this copy anyway?')) return
     }
     setSaving(true)
-    void action().catch(() => setNote(pdf ? 'Could not make the PDF. Nothing was saved. Try again.' : 'Could not export this image. Try again.')).finally(() => setSaving(false))
+    void action().catch(() => setNote(files ? 'Could not make the copies. Nothing was saved. Try again.' : pdf ? 'Could not make the PDF. Nothing was saved. Try again.' : 'Could not export this image. Try again.')).finally(() => setSaving(false))
   }
   const showCover = (id: string) => {
     turnTo(id)
@@ -215,12 +259,12 @@ export function App() {
     move, clues: r.findings.find((f) => f.claim === move.why)?.clues ?? [],
   }))).at(-1)
   const whyRegion = why ? byId.get(why) : undefined
-  const checkLine = saving ? 'Making your copy…' : s.reading ? 'Reading the second screenshot…' : s.asking ? 'Checking your copy…' : !s.answers ? (s.useGemini ? 'Review the visible words and ask Gemini.' : 'Choose what to show.') :
+  const checkLine = saving ? (files ? 'Making your copies…' : 'Making your copy…') : s.reading ? s.stage || 'Reading what you added…' : s.asking ? 'Checking your copy…' : !s.answers ? (s.useGemini ? 'Review the visible words and ask Gemini.' : 'Choose what to show.') :
     s.check === 'failed' ? 'Read-back failed. Review the copy before sharing.' :
     !check ? 'Reading your copy back…' :
     check.leaked.length ? 'A covered value may still be visible elsewhere.' :
     check.lost.length ? 'Some evidence could not be read back.' :
-    checked ? (pdf ? `${pdf.report.scope.count < pdf.total ? pageRange(pdf.first, pdf.first + pdf.report.scope.count - 1).replace('p', 'P') : 'All pages'} checked. The evidence matches.` : paired ? 'Both screenshots checked. The evidence matches.' : 'Read back: the evidence matches.') : 'This copy may not prove your point yet.'
+    checked ? (pdf ? `${pdf.report.scope.count < pdf.total ? pageRange(pdf.first, pdf.first + pdf.report.scope.count - 1).replace('p', 'P') : 'All pages'} checked. The evidence matches.` : files ? `${pdfs.some((p) => p.info.report.scope.count < p.info.total) ? 'The open pages of your files are' : `All ${files.length} files`} checked. The evidence matches.` : paired ? 'Both screenshots checked. The evidence matches.' : 'Read back: the evidence matches.') : 'This copy may not prove your point yet.'
 
   const selection = (
     <div className="selection-tools">
@@ -237,7 +281,7 @@ export function App() {
   return (
     <>
       {header}
-      <main className={paired ? 'work paired' : pdf ? 'work filing' : 'work'} style={{ '--exposure': exposure } as CSSProperties}>
+      <main className={paired ? 'work paired' : files ? 'work filing mixed' : pdf ? 'work filing' : 'work'} style={{ '--exposure': exposure } as CSSProperties}>
         <div className="night" aria-hidden="true" />
 
         <section className="brief" aria-label="Who it is for">
@@ -274,16 +318,12 @@ export function App() {
           </div>
         </section>
 
-        <section className="middle" aria-label={pdf ? 'Your PDF' : paired ? 'Both screenshots' : 'Your screenshot'}>
-          {pdf && <PdfFindings report={pdf.report} open={inside} onOpen={() => setInside(true)} onClose={() => setInside(false)} />}
-          {!pdf && <div className="pair-controls">
-            {paired ? <button disabled={s.asking || s.reading} onClick={s.removeSecond}>Remove second screenshot</button> :
-              <button disabled={s.asking || s.reading} onClick={() => secondFile.current?.click()}>
-                {s.reading ? 'Reading second screenshot…' : '+ Add another screenshot'}
-              </button>}
-            <input ref={secondFile} type="file" accept="image/*" hidden aria-label="Add a second screenshot"
-              onChange={(e) => { const file = e.target.files?.[0]; if (file) void s.addSecond(file); e.target.value = '' }} />
-          </div>}
+        <section className="middle" aria-label={files ? 'Your files' : pdf ? 'Your PDF' : paired ? 'Both screenshots' : 'Your screenshot'}>
+          <div className="pair-controls">
+            {paired && <button disabled={s.asking || s.reading} onClick={s.removeSecond}>Remove second screenshot</button>}
+            <AddFiles busy={s.asking || s.reading} reading={s.reading} full={shot.images.length >= MAX_PAGES} onFiles={addFiles} />
+          </div>
+          {described.map((p) => <PdfFindings key={p.file} report={p.info.report} name={files ? `The ${fileLabel(files, p.file)}`.replace(/^The (PDF \d)/, '$1') : undefined} open={inside === p.file} onOpen={() => setInside(p.file)} onClose={() => setInside(undefined)} />)}
           {links.length > 0 && !s.asking && !s.reading && !selecting && view === undefined && <div className="link-alert">
             <strong>Connected clues</strong>
             {links.map((finding, index) => <button key={index} onClick={() => setLink(finding)}>
@@ -299,22 +339,22 @@ export function App() {
               <button aria-pressed={view === undefined} onClick={() => { setSelecting(false); setView(undefined) }}>{s.edited ? 'Your edit' : 'Final'}</button>
             </nav>
           )}
-          {!pdf && selection}
-          {pdf && <PageStrip pages={s.pages} current={current} busy={s.asking || s.reading} onGo={setCurrent} onToggle={s.togglePage}
-            marked={new Set([...pdf.report.leaks.flatMap((l) => l.image ?? []), ...findings.flatMap((f) => f.clues.map((id) => byId.get(id)).filter((r) => r !== undefined).map(sourceOf))])}>{selection}</PageStrip>}
+          {!paged && selection}
+          {paged && <PageStrip pages={s.pages} current={current} busy={s.asking || s.reading} onGo={setCurrent} onToggle={s.togglePage}
+            marked={new Set([...(pdf ? pdf.report.leaks.flatMap((l) => l.image ?? []) : leaky), ...findings.flatMap((f) => f.clues.map((id) => byId.get(id)).filter((r) => r !== undefined).map(sourceOf))])}>{selection}</PageStrip>}
           <div className={paired ? 'pair-pages' : 'single-page'}>
-            {s.pages.filter((p) => !pdf || p.number === current).map((page) => <div key={page.number} className={page.out ? 'page out' : 'page'}>
+            {s.pages.filter((p) => !paged || p.number === current).map((page) => <div key={page.number} className={page.out ? 'page out' : 'page'}>
               {paired && <h3>{page.name}</h3>}
               <Sheet keepOnly={!!s.edit.keepOnly && !selecting && view === undefined} selecting={selecting && view === undefined}
                 image={s.edit.keepOnly && !selecting && view === undefined ? page.output : page.image}
                 regions={page.regions} hidden={hidden} proof={proof} clues={clues}
                 drawing={drawing && view === undefined} readOnly={view !== undefined || s.asking || s.reading || page.out}
-                ghosts={pdf && !s.edit.keepOnly ? pdf.report.leaks.flatMap((l) => (l.image === page.number && l.box ? [l.box] : [])) : undefined} onGhost={() => setInside(true)}
+                ghosts={ghosts && !s.edit.keepOnly ? ghosts.info.report.leaks.flatMap((l) => (l.image === page.number - ghosts.start + 1 && l.box ? [l.box] : [])) : undefined} onGhost={() => setInside(here)}
                 onToggle={(id) => selecting ? s.selectEvidence(id) : s.covered.has(id) ? showCover(id) : s.toggle(id)}
                 onDraw={(box) => { s.drawCover(box, page.number); setDrawing(false) }} />
             </div>)}
           </div>
-          <p className="caption">{selecting ? 'Select lines on the original. Only your selection goes into the copy.' : drawing ? 'Drag across anything you want to cover.' : view !== undefined ? 'You’re looking at an earlier step.' : pdf ? 'Tap words to cover them on every page. Tap a cover to see why.' : 'Tap words to cover them. Tap a cover to see why.'}</p>
+          <p className="caption">{selecting ? 'Select lines on the original. Only your selection goes into the copy.' : drawing ? 'Drag across anything you want to cover.' : view !== undefined ? 'You’re looking at an earlier step.' : files ? 'Tap words to cover them in every file. Tap a cover to see why.' : pdf ? 'Tap words to cover them on every page. Tap a cover to see why.' : 'Tap words to cover them. Tap a cover to see why.'}</p>
         </section>
 
         <section className="side stranger" aria-label="Stranger">
@@ -338,7 +378,7 @@ export function App() {
                 {findings.length > 6 && <p>And {findings.length - 6} more.</p>}
               </>
             )}
-            {shown && view === undefined && !s.asking && !!pdf?.report.leaks.length && <p className="aside">Your original file tells me more. Send the copy instead.</p>}
+            {shown && view === undefined && !s.asking && leaky.length > 0 && <p className="aside">{files ? 'Your original PDF tells me more. Send the copies instead.' : 'Your original file tells me more. Send the copy instead.'}</p>}
           </div>
           {round && round.moves.length > 0 && (
             <div className="moves"><h3>What changed next</h3>
@@ -349,7 +389,7 @@ export function App() {
             <legend>Who’s checking</legend>
             <label><input type="radio" disabled={s.reading || s.asking} name="engine" checked={!s.useGemini} onChange={() => s.setUseGemini(false)} /><span>Rules on this device</span></label>
             <label><input type="radio" name="engine" checked={s.useGemini} disabled={!s.gemini || s.reading || s.asking} onChange={() => s.setUseGemini(true)} /><span>Gemini</span></label>
-            <p>{s.useGemini ? 'Sharper guesses. Gemini gets the words you leave visible, never the ' + (pdf ? 'file' : 'picture') + '.' : s.gemini ? 'Nothing leaves this device. Gemini can spot subtler clues.' : 'Nothing leaves this device. Gemini isn’t set up on this server.'}</p>
+            <p>{s.useGemini ? 'Sharper guesses. Gemini gets the words you leave visible, never the ' + (files ? 'files' : pdf ? 'file' : 'picture') + '.' : s.gemini ? 'Nothing leaves this device. Gemini can spot subtler clues.' : 'Nothing leaves this device. Gemini isn’t set up on this server.'}</p>
             {s.useGemini && <button className="ask" disabled={s.reading || s.asking || !s.claim || s.tooMany} onClick={() => consent.current?.showModal()}>{s.asking ? 'Checking…' : s.answers ? 'Ask again' : 'Ask Gemini'}</button>}
             {s.useGemini && s.tooMany && <p>That’s too much text for one check. Leave out pages you don’t need to share.</p>}
           </fieldset>
@@ -370,14 +410,15 @@ export function App() {
             <div className={tools ? 'actions open' : 'actions'} onClick={() => setTools(false)}>
               <button onClick={s.stepBack} disabled={!s.canUndo || s.asking || s.reading}>Undo</button>
               <button aria-pressed={drawing} disabled={s.asking || s.reading} onClick={() => { setView(undefined); setSelecting(false); setDrawing(!drawing) }}>Draw<span className="long"> a cover</span></button>
-              {!pdf && <button onClick={() => exportPicture(save)} disabled={s.asking || s.reading}>{paired ? "Save both" : "Save"}</button>}
-              {canShare && <button className="sharebtn" onClick={() => exportPicture(share)} disabled={s.asking || s.reading}>Share</button>}
+              {!paged && <button onClick={() => exportPicture(save)} disabled={s.asking || s.reading}>{paired ? "Save both" : "Save"}</button>}
+              {canShare && !files && <button className="sharebtn" onClick={() => exportPicture(share)} disabled={s.asking || s.reading}>Share</button>}
             </div>
-            <button className="primary" onClick={() => exportPicture(pdf ? save : copy)} disabled={s.asking || s.reading || saving}>{pdf ? 'Save PDF' : paired ? "Copy both" : "Copy picture"}</button>
+            <button className="primary" onClick={() => exportPicture(files ? buildSet : pdf ? save : copy)} disabled={s.asking || s.reading || saving}>{files ? 'Get files' : pdf ? 'Save PDF' : paired ? "Copy both" : "Copy picture"}</button>
           </div>
         </footer>
       </main>
 
+      {ready && <SaveFiles files={ready} left={(files?.length ?? 0) - ready.length} onClose={() => setReady(undefined)} />}
       {link && s.answers && <TogetherReview finding={link} pages={s.pages} hidden={s.covered} verdict={s.answers.verdict}
         onClose={() => setLink(undefined)} onCover={(id) => { setLink(undefined); setView(undefined); setSelecting(false); s.applySuggestion(id, approved) }} />}
       <dialog ref={consent} aria-labelledby="consent-title">

@@ -99,6 +99,19 @@ describe('gemini agents', () => {
     expect(sent.generationConfig).toMatchObject({ responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'LOW' } })
     expect(budget.spent().total).toBeCloseTo(0.003, 5)
   })
+  it('tells both referees which file of a mixed set each item is in, and nothing more about the files', async () => {
+    const set = { ...draft, files: [1, 1, 2], items: [{ id: 'r0', image: 1, row: 0, kind: 'text', text: 'Night baker' }, { id: 'r1', image: 3, row: 4, kind: 'name', text: null }] }
+    reply = message({ findings: [] })
+    await agents.stranger(set as never, s)
+    const text = sent.contents[0].parts[0].text as string
+    expect(text).toContain('"file":1,"id":"r0"')
+    expect(text).toContain('"file":2,"id":"r1"')
+    expect(text).toContain('<shown>')
+    expect(sent.systemInstruction.parts[0].text).toContain('mixed set')
+    await agents.stranger(draft as never, s)
+    expect(sent.systemInstruction.parts[0].text).not.toContain('mixed set')
+    expect(sent.contents[0].parts[0].text).not.toContain('<shown>')
+  })
   it('lets the recipient ask only for covered regions', async () => {
     reply = message({ satisfied: false, say: 'x', reliedOn: ['r1'], needs: [{ id: 'r0', why: 'a' }, { id: 'r1', why: 'b' }] })
     expect(await agents.recipient(draft as never, s)).toMatchObject({ reliedOn: [], needs: [{ id: 'r1', why: 'b' }] })

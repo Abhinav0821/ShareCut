@@ -61,6 +61,8 @@ export async function negotiate(opts: {
   evidence?: ReadonlySet<string>
   /** The regions are pages of one PDF. */
   pdf?: boolean
+  /** For a mixed set: the file that each image belongs to. */
+  files?: number[]
   signal?: AbortSignal
   onRound?: (round: Round) => void
 }): Promise<Outcome> {
@@ -72,7 +74,7 @@ export async function negotiate(opts: {
   const rounds: Round[] = []
   const requests = new Map<string, string>()
 
-  const draft = (mask: ReadonlySet<string>) => toDraft(regions, mask, audience, claim, opts.evidence, opts.pdf)
+  const draft = (mask: ReadonlySet<string>) => toDraft(regions, mask, audience, claim, opts.evidence, opts.pdf, opts.files)
   const attack = async (h: ReadonlySet<string>) =>
     relevant(await engine.attack(draft(h), signal), audience, (id) => byId.has(id) && !h.has(id))
 

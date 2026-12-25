@@ -13,7 +13,7 @@ async function receive(request) {
     const form = await request.formData()
     await caches.delete(SHELF)
     const shelf = await caches.open(SHELF)
-    const files = form.getAll('file').filter((f) => typeof f !== 'string' && f.size).slice(0, 2)
+    const files = form.getAll('file').filter((f) => typeof f !== 'string' && f.size).slice(0, 10)
     await Promise.all(files.map((f, i) => shelf.put(`/shared/${i}`, new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream' } }))))
     const text = [form.get('title'), form.get('text'), form.get('url')].filter((t) => typeof t === 'string' && t.trim()).join('\n')
     if (!files.length && text) await shelf.put('/shared/0', new Response(text, { headers: { 'content-type': 'text/plain' } }))

@@ -10,26 +10,33 @@ import { negotiate, relevant, suggestCovers, type Round } from '../lib/negotiate
 import { readImage, warmUp } from '../lib/ocr.ts'
 import { findPictures, overlaps } from '../lib/pictures.ts'
 import { compareExport, readCopy, renderShared, type ExportCheck } from '../lib/render.ts'
-import { LockedPdf, LongPdf, isPdf, openPdf, type PdfPage } from '../lib/pdf/open.ts'
-import type { PdfReport } from '../lib/pdf/report.ts'
-import { joinPages, joinRegions, sourceOf } from '../lib/together.ts'
+import { LockedPdf, LongPdf, MAX_PAGES, isPdf, openPdf } from '../lib/pdf/open.ts'
+import { MAX_FILES, fileNumbers, isChat, pageNames, type PdfInfo, type SetFile } from '../lib/fileset.ts'
+import { chatPages } from '../lib/chat.ts'
+import { appendPages, joinPages, joinRegions, sourceOf } from '../lib/together.ts'
 import { SAMPLES, documentSample, togetherSample } from '../lib/samples.ts'
 
 export interface Shot {
-  /** One screenshot, a pair, or the pages of a PDF. */
+  /** One screenshot, a pair, the pages of a PDF, or every page of a mixed set. */
   images: HTMLCanvasElement[]
   regions: Region[]
   document?: Segment[]
-  pdf?: { pages: Omit<PdfPage, 'image' | 'segments'>[]; first: number; total: number; report: PdfReport }
+  pdf?: PdfInfo
+  /** Only for a mixed set. */
+  files?: SetFile[]
 }
 /** What must be known before a PDF can be read. */
 export type PdfQuestion = { file: Blob; isDocument: boolean; password?: string; first?: number } & ({ ask: 'password'; wrong: boolean } | { ask: 'pages'; pages: number })
 interface Edit {
-  /** Pages of a PDF that stay out of the copy. */
+  /** Pages that stay out of the copy. */
   out?: ReadonlySet<number>
-   keepOnly?: boolean; evidence: ReadonlySet<string>; hidden: ReadonlySet<string>; locked: ReadonlySet<string>; regions: Region[] }
+  keepOnly?: boolean; evidence: ReadonlySet<string>; hidden: ReadonlySet<string>; locked: ReadonlySet<string>; regions: Region[] }
 interface Answers { findings: Finding[]; verdict: Verdict }
 export const OWN_WORDS = 'own'
+
+const FULL = 'That’s more than one review can hold. The limit is 10 pages or pictures in total.'
+/** Ten of these still fit in a phone's memory. */
+const SET_PIXELS = 3_600_000
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -41,6 +48,39 @@ const readShot = async (image: HTMLCanvasElement, progress: (n: number) => void,
   if (!words.length) throw new Error('I couldn’t find readable text. Try a clearer screenshot.')
   return { images: [image], regions: [...words, ...findPictures(image, words)] }
 }
+
+/** Reads one file of a set. A chat has its people replaced before anything else sees it. */
+async function readForSet(file: Blob, room: number, people: number, progress: (n: number) => void, wanted: () => boolean): Promise<{ file: SetFile; images: HTMLCanvasElement[]; regions: Region[][] }> {
+  if (isChat(file)) {
+    const { pages, used } = chatPages(await file.text(), people)
+    if (pages.length > room) throw new Error(FULL)
+    return { file: { kind: 'chat', count: pages.length, people: used, lines: pages.map((p) => p.lines) }, images: pages.map((p) => p.image), regions: pages.map((p) => detect(p.segments)) }
+  }
+  if (await isPdf(file)) {
+    try {
+      const { pages, first, total, report } = await openPdf(file, { room }, (n) => progress(n), wanted)
+      const regions = markBalances(pages.map((p) => { const words = detect(p.segments); return [...words, ...findPictures(p.image, words)] }))
+      return { file: { kind: 'pdf', count: pages.length, pdf: { pages: pages.map(({ read, paper }) => ({ read, paper })), first, total, report } }, images: pages.map((p) => p.image), regions }
+    } catch (e) {
+      if (e instanceof LockedPdf) throw new Error('One PDF has a password. Open that PDF first, then add the other files to it.')
+      if (e instanceof LongPdf) throw new Error(e.pages > MAX_PAGES ? 'One PDF has more than 10 pages. Open that PDF first, choose its pages, then add the other files.' : FULL)
+      throw e
+    }
+  }
+  const image = await loadImage(file, SET_PIXELS)
+  const one = await readShot(image, progress)
+  if (one.document) throw new Error('Open identity documents separately in ID & Documents.')
+  return { file: { kind: 'picture', count: 1 }, images: [image], regions: [one.regions] }
+}
+
+/** What is open now, seen as files of a set. */
+const asFiles = (shot: Shot): SetFile[] => shot.files ?? (shot.pdf ? [{ kind: 'pdf', count: shot.images.length, pdf: shot.pdf }] : shot.images.map(() => ({ kind: 'picture', count: 1 })))
+const numbers = (shot?: Shot) => shot?.files && fileNumbers(shot.files)
+/** The untouched reading of a PDF page, wherever it is in the set. */
+const originalOf = (shot: Shot | undefined, image: number) => shot?.pdf?.pages[image - 1]?.read ?? shot?.files?.flatMap((f) => f.pdf?.pages ?? Array<undefined>(f.count).fill(undefined))[image - 1]?.read
+/** A chat leaves as text, so its copy is known without reading a picture. */
+const wordsLeft = (regions: readonly Region[], hidden: ReadonlySet<string>): Segment[] =>
+  regions.filter((r) => !hidden.has(r.id) && r.kind !== 'manual').map((r) => ({ row: r.row, box: r.box, words: [{ text: r.text, conf: 100, box: r.box }] }))
 
 const kept = ({ regions, out }: Pick<Edit, 'regions' | 'out'>) => (out?.size ? regions.filter((r) => !out.has(sourceOf(r))) : regions)
 const value = (r: Region) => r.kind + r.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
@@ -81,11 +121,11 @@ export function useShareCut() {
     setAnswers(undefined); setUndo([]); setCheck(undefined); setRounds([])
     return ++loading.current
   }, [])
-  const show = useCallback((next: Shot) => {
+  const show = useCallback((next: Shot, brief?: { claim: string; audience: Audience }) => {
     setUseGemini(false); setOwnWords(''); setAsking(false)
-    const guess = guessClaim(next.regions, !!next.pdf)
+    const guess = brief?.claim ?? guessClaim(next.regions, !!next.pdf || !!next.files?.some((f) => f.pdf))
     // Whoever asks for a bill or a statement is an office far more often than a friend.
-    const reader = next.pdf && (guess === 'cost' || guess === 'said') ? 'office' : guessAudience(guess)
+    const reader = brief?.audience ?? (next.pdf && (guess === 'cost' || guess === 'said') ? 'office' : guessAudience(guess))
     setClaimId(guess); setAudience(reader)
     setEdit({ hidden: firstPass(next.regions, reader), locked: new Set(), evidence: new Set(), regions: next.regions })
     setShot(next)
@@ -137,23 +177,74 @@ export function useShareCut() {
       if (ticket === loading.current) setReading(false)
     }
   }, [begin, show])
+  /** Reads several files in order. Stops at the first one that cannot be part of a set. */
+  const readAll = useCallback(async (files: Blob[], room: number, ticket: number, open: readonly SetFile[] = []) => {
+    let people = Math.max(0, ...open.map((f) => f.people ?? 0))
+    const read: Awaited<ReturnType<typeof readForSet>>[] = []
+    for (const [i, file] of files.entries()) {
+      if (ticket !== loading.current) return
+      if (room < 1) throw new Error(FULL)
+      setStage(files.length > 1 ? `File ${i + 1} of ${files.length}` : '')
+      const next = await readForSet(file, room, people, (n) => { if (ticket === loading.current) setProgress((i + n) / files.length) }, () => ticket === loading.current)
+      room -= next.file.count
+      people = next.file.people ?? people
+      read.push(next)
+    }
+    return ticket === loading.current ? read : undefined
+  }, [])
+  const openSet = useCallback(async (files: Blob[], brief?: { claim: string; audience: Audience }) => {
+    const ticket = begin()
+    try {
+      if (files.length > MAX_FILES) throw new Error(FULL)
+      const read = await readAll(files, MAX_PAGES, ticket)
+      if (!read) return
+      const regions = joinPages(read.flatMap((f) => f.regions))
+      if (!regions.length) throw new Error('I couldn’t find anything to read in these files.')
+      show({ images: read.flatMap((f) => f.images), regions, files: read.map((f) => f.file) }, brief)
+    } catch (e) {
+      if (ticket === loading.current) setError(e instanceof Error ? e.message : 'Something went wrong while reading those files.')
+    } finally {
+      if (ticket === loading.current) setReading(false)
+    }
+  }, [begin, readAll, show])
+  /** Adds files to what is open. Covers and choices that were already made stay as they are. */
+  const addFiles = useCallback(async (files: Blob[]) => {
+    if (!shot || shot.document || reading || asking || !files.length) return
+    const ticket = ++loading.current
+    setReading(true); setProgress(0); setStage(''); setError('')
+    try {
+      const read = await readAll(files, MAX_PAGES - shot.images.length, ticket, shot.files)
+      if (!read) return
+      const added = appendPages(shot.regions, read.flatMap((f) => f.regions), shot.images.length)
+      const hidden = new Set([...edit.hidden, ...(edit.keepOnly ? added.map((r) => r.id) : firstPass(added, audience))])
+      const all = [...asFiles(shot), ...read.map((f) => f.file)]
+      const regions = [...shot.regions, ...added]
+      keepCovers.current = true
+      setEdit({ ...edit, hidden, regions: [...edit.regions, ...added] })
+      setShot({ images: [...shot.images, ...read.flatMap((f) => f.images)], regions, files: all })
+      if (claimId === 'said' && !edit.evidence.size) setClaimId(guessClaim(regions, all.some((f) => f.pdf)))
+      setUseGemini(false)
+    } catch (e) {
+      if (ticket === loading.current) setError(e instanceof Error ? e.message : 'Could not read that file.')
+    } finally {
+      if (ticket === loading.current) setReading(false)
+    }
+  }, [shot, reading, asking, edit, audience, claimId, readAll])
   const openFile = useCallback(async (f: Blob, isDocument = false) => {
     if (await isPdf(f)) await openPdfFile(f, isDocument)
     else await open(async () => [await loadImage(f)], isDocument)
   }, [open, openPdfFile])
-  const openSample = useCallback((id: string) => void (id === 'pdf' ? import('../lib/pdf/sample.ts').then(({ samplePdf }) => openPdfFile(new Blob([samplePdf()], { type: 'application/pdf' }))) : open(async () => {
+  const openSample = useCallback((id: string) => void (id === 'mix' ? import('../lib/mix.ts').then(({ mixSample }) => mixSample()).then((files) => openSet(files, { claim: 'income', audience: 'public' })) : id === 'pdf' ? import('../lib/pdf/sample.ts').then(({ samplePdf }) => openPdfFile(new Blob([samplePdf()], { type: 'application/pdf' }))) : open(async () => {
     if (id === 'together') return togetherSample()
     if (id === 'document') return [await documentSample()]
     return [SAMPLES.find((sample) => sample.id === id)!.draw()]
-  }, id === 'document')), [open, openPdfFile])
+  }, id === 'document')), [open, openPdfFile, openSet])
   const openPair = useCallback((files: Blob[]) => {
-    if (files.some((f) => f.type === 'application/pdf')) { setError('Open a PDF on its own. ShareCut checks its pages together.'); return }
     if (files.length !== 2) { setError('Choose exactly two screenshots to review together.'); return }
-    void open(() => Promise.all(files.map(loadImage)))
+    void open(() => Promise.all(files.map((f) => loadImage(f))))
   }, [open])
   const addSecond = useCallback(async (file: Blob) => {
-    if (!shot || shot.document || shot.pdf || shot.images.length > 1 || reading || asking) return
-    if (file.type === 'application/pdf') { setError('Start a new review to open a PDF.'); return }
+    if (!shot || shot.document || shot.pdf || shot.files || shot.images.length > 1 || reading || asking) return
     const ticket = ++loading.current
     setReading(true); setProgress(0); setError('')
     try {
@@ -176,7 +267,7 @@ export function useShareCut() {
     }
   }, [shot, reading, asking, edit, audience, claimId])
   const removeSecond = () => {
-    if (!shot || shot.pdf || shot.images.length < 2) return
+    if (!shot || shot.pdf || shot.files || shot.images.length < 2) return
     setError('')
     const regions = edit.regions.filter((r) => sourceOf(r) === 1)
     const ids = new Set(regions.map((r) => r.id))
@@ -224,7 +315,7 @@ export function useShareCut() {
     const pace = calm() || engine.name === 'gemini' ? 0 : 850
     try {
       const out = await negotiate({
-        regions: kept(base), pdf: !!shot.pdf, audience, claim, engine, start: initial, locked, evidence: base.evidence, signal: ctl.signal,
+        regions: kept(base), pdf: !!shot.pdf, files: numbers(shot), audience, claim, engine, start: initial, locked, evidence: base.evidence, signal: ctl.signal,
         onRound: (r) => {
           beat = beat.then(async () => {
             if (ctl.signal.aborted) return
@@ -276,13 +367,13 @@ export function useShareCut() {
   const evaluate = useCallback(async (next: Edit) => {
     const mask = effective(next)
     const regions = kept(next)
-    const d = toDraft(regions, mask, audience, claim, next.evidence, !!shot?.pdf)
+    const d = toDraft(regions, mask, audience, claim, next.evidence, !!shot?.pdf, numbers(shot))
     const [found, verdict] = await Promise.all([deviceEngine.attack(d), deviceEngine.judge(d)])
     const findings = relevant(found, audience, (id) => !mask.has(id))
     if (!shot || shot.images.length < 2) return { findings, verdict }
     const protectedIds = new Set([...next.locked, ...verdict.reliedOn, ...next.evidence])
     const proposed = await suggestCovers(findings, regions, protectedIds, mask, async (hidden) => {
-      const draft = toDraft(regions, hidden, audience, claim, next.evidence, !!shot.pdf)
+      const draft = toDraft(regions, hidden, audience, claim, next.evidence, !!shot.pdf, numbers(shot))
       return relevant(await deviceEngine.attack(draft), audience, (id) => !hidden.has(id))
     })
     return { findings: proposed, verdict }
@@ -344,9 +435,9 @@ export function useShareCut() {
   const toggle = useCallback((id: string) => {
     const hidden = new Set(edit.hidden)
     if (hidden.has(id)) return void apply(restored(id))
-    // Files repeat things in headers and footers. Covering a detail once covers it on every page.
+    // Files repeat things in headers and footers. Covering a detail once covers it on every page, and in every file of a set.
     const region = edit.regions.find((r) => r.id === id)
-    const same = shot?.pdf && region && region.kind !== 'picture' && region.kind !== 'manual' && value(region).length > region.kind.length + 2
+    const same = (shot?.pdf || shot?.files) && region && region.kind !== 'picture' && region.kind !== 'manual' && value(region).length > region.kind.length + 2
       ? edit.regions.filter((r) => value(r) === value(region) && !edit.evidence.has(r.id)).map((r) => r.id) : []
     for (const each of [id, ...same]) hidden.add(each)
     void apply({ ...edit, hidden, locked: new Set([...edit.locked, id, ...same]) })
@@ -370,15 +461,19 @@ export function useShareCut() {
 
   const pages = useMemo(() => {
     if (!shot || shot.document) return []
+    const names = shot.files && pageNames(shot.files)
     return shot.images.map((image, index) => {
       const regions = edit.regions.filter((r) => sourceOf(r) === index + 1)
       let output: HTMLCanvasElement | undefined
       return {
         image, regions, number: index + 1,
-        name: shot.pdf ? `Page ${shot.pdf.first + index}` : `Screenshot ${index + 1}`,
+        name: names?.[index]!.name ?? (shot.pdf ? `Page ${shot.pdf.first + index}` : `Screenshot ${index + 1}`),
+        short: names?.[index]!.short ?? String((shot.pdf?.first ?? 1) + index),
+        /** Position of its file in a set, counted from 0. */
+        file: names?.[index]!.file ?? 0,
         out: !!edit.out?.has(index + 1),
         /** Not in the copy: left out by hand, or nothing on it was selected. */
-        skipped: !!edit.out?.has(index + 1) || (!!shot.pdf && !!edit.keepOnly && !regions.some((r) => edit.evidence.has(r.id) && !covered.has(r.id))),
+        skipped: !!edit.out?.has(index + 1) || ((!!shot.pdf || !!shot.files) && !!edit.keepOnly && !regions.some((r) => edit.evidence.has(r.id) && !covered.has(r.id))),
         /** Drawn only when somebody looks at it. */
         get output() { return output ??= renderShared(image, regions, covered, edit.keepOnly) },
       }
@@ -394,8 +489,8 @@ export function useShareCut() {
         const result: ExportCheck = { leaked: [], lost: [] }
         for (const page of pages.filter((p) => !p.skipped)) {
           if (!live) return
-          const after = await readCopy(page.image, page.regions, covered, edit.keepOnly)
-          const checked = compareExport(after, page.regions, covered, answers.verdict.reliedOn, kept(edit), shot?.pdf?.pages[page.number - 1]?.read)
+          const after = shot?.files?.[page.file]?.kind === 'chat' ? wordsLeft(page.regions, covered) : await readCopy(page.image, page.regions, covered, edit.keepOnly)
+          const checked = compareExport(after, page.regions, covered, answers.verdict.reliedOn, kept(edit), originalOf(shot, page.number))
           result.leaked.push(...checked.leaked.filter((r) => !result.leaked.includes(r)))
           result.lost.push(...checked.lost)
         }
@@ -409,7 +504,7 @@ export function useShareCut() {
     shot, reading, progress, stage, question, openPdfFile, togglePage, regions: kept(edit), tooMany: kept(edit).length > MAX_ITEMS, error, setError, audience, setAudience, claimId, setClaimId, ownWords, setOwnWords, claim,
     gemini, useGemini, setUseGemini, asking, edit, covered, pages, answers, rounds, edited, check,
     selectEvidence, hidePrivate, resetSelection, evaluate, restored, applySuggestion,
-    canUndo: undo.length > 0, openFile, openPair, addSecond, removeSecond, openSample, close, start, toggle, drawCover, stepBack,
+    canUndo: undo.length > 0, openFile, openPair, openSet, addFiles, addSecond, removeSecond, openSample, close, start, toggle, drawCover, stepBack,
   }
 }
 

@@ -163,7 +163,7 @@ function findPeople(messages: readonly Pick<Message, 'speaker' | 'text'>[]): Per
   return people.sort((a, b) => a.at - b.at)
 }
 
-const letters = (n: number): string => (n >= 26 ? letters(Math.floor(n / 26) - 1) : '') + String.fromCharCode(65 + (n % 26))
+export const letters = (n: number): string => (n >= 26 ? letters(Math.floor(n / 26) - 1) : '') + String.fromCharCode(65 + (n % 26))
 
 const ageBand = (v: string) => { const n = parseInt(v, 10); return n < 18 ? 'under 18' : `${Math.floor(n / 10) * 10}s` }
 

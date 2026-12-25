@@ -16,7 +16,7 @@ In document mode, the browser reads text, checks for QR codes and barcodes, and 
 
 ## ShareCut Together
 
-Choose **ShareCut Together** to open two screenshots, or use **Add another screenshot** in the editor. **Try a pair** demonstrates a club announcement and a volunteer roster. A lone opening shift and the same time can connect a speaker to a roster entry even after their phone number is covered.
+Choose **ShareCut Together** to open two screenshots, or use **Add a file** in the editor. **Try a pair** demonstrates a club announcement and a volunteer roster. A lone opening shift and the same time can connect a speaker to a roster entry even after their phone number is covered.
 
 Both screenshots use one audience and one claim. **Review link** shows the relevant parts side by side. Preview a proposed cover, apply it or leave the images as they are. ShareCut tests possible covers against the visible clues and protects evidence cited by the Recipient. Undo restores the previous edit. For a link the device rules do not know, open [trip-chat.png](docs/demo/trip-chat.png) and [hotel-pickups.png](docs/demo/hotel-pickups.png). The rules find nothing. Gemini usually works out the sender's room number, and one cover breaks the link.
 
@@ -53,6 +53,21 @@ The unseen search text of an ordinary scan is recognised and not reported.
 **Then it makes a clean copy.** Pick who it is for, such as a landlord or bank, and what it should show. The referees read all pages together, so a job title on page 1 and a workplace on page 2 count as one clue. Covering a detail covers it on every page, and pages can be left out. **Save PDF** builds a new file with one flat picture per page, then opens that file to confirm that it has no text, comments or author.
 
 A password is used once, on the device. Long files are checked ten pages at a time, and the report names the pages it checked and the ones it did not. The copy has no selectable text, and a digital signature does not survive.
+
+## ShareCut Mix
+
+What gives you away is often split between files of different kinds. Choose **ShareCut Mix**, drop several files at once, or use **Add a file** and **Paste a chat** in a review that is already open. Pictures, PDFs and chats are then checked as one set, up to ten pages in total.
+
+![A payslip and a chat with no names in them still identify the sender together](docs/mix.png)
+
+**Try a mix** opens three things for one anonymous post about pay: a payslip with the name covered, a team chat and a screenshot of the forum. Nothing on screen says whose payslip it is. But somebody in the chat says "I'm the only night baker at Elm Street now", and the payslip says Night baker, Elm Street. ShareCut finds that link, tests which cover breaks it, and keeps the pay readable.
+
+- Each PDF gets the full check for hidden text. In the sample, the covered name is still inside the file.
+- People in a chat are replaced before anything else happens. Letters continue from one chat to the next, so two different people are never both Person A.
+- Covering a detail covers it in every file. Any page can be left out, and adding a file keeps the covers you already chose.
+- **Get files** makes a clean copy of each file: pictures as PNG, PDFs as flat PDFs, chats as text. They get new names, because a file name can hold your name too.
+
+Open a PDF that needs a password, or has more than ten pages, first and then add the other files. ID documents keep their separate workflow.
 
 On Android, an installed ShareCut also appears in the share menu for pictures, PDFs and text. Browsers on iPhone do not support that.
 
@@ -144,7 +159,8 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 - OCR is English only and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
 - ShareCut Text reads English. Its meaning check knows common function words and will miss sarcasm, idiom and subtle shifts, so read the result once. Nicknames and unusual names may need a tap.
 - The PDF check compares pictures of the page, so very unusual files can fool it. It does not look for scripts, and it checks only the pages you open. Up to three earlier versions are compared, by their text and not their pictures.
-- Gemini checks up to 600 pieces of text at once. For a longer PDF, leave out the pages you don't need or use the on-device rules.
+- In a mixed set, the device rules compare labelled facts (job, workplace, start date), shared references and duty rosters. Links put in other words need Gemini, and a mixed review makes more Gemini calls than a single picture.
+- Gemini checks up to 600 pieces of text at once. For more than that, leave out the pages you don't need or use the on-device rules.
 - Faces and photos are covered as whole areas when detected, and grey images can be missed.
 - With a claim in your own words, the on-device Recipient can only match keywords.
 

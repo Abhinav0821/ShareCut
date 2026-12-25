@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { MAX_PAGES } from '../lib/pdf/open.ts'
 import { coverage, pageRange, summary, type PdfReport } from '../lib/pdf/report.ts'
+import { midway } from '../lib/fileset.ts'
 import type { PdfQuestion } from './useShareCut.ts'
 
 /** What the file says beyond its pages. Everything in here stays on the device. */
-export function PdfFindings({ report, open, onOpen, onClose }: {
-  report: PdfReport; open: boolean; onOpen: () => void; onClose: () => void
+export function PdfFindings({ report, name = 'This file', open, onOpen, onClose }: {
+  /** Says which file is meant when several are open. */
+  name?: string; report: PdfReport; open: boolean; onOpen: () => void; onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const groups = summary(report)
@@ -16,7 +18,7 @@ export function PdfFindings({ report, open, onOpen, onClose }: {
     <>
       {groups.length > 0 ? (
         <div className="link-alert file-alert">
-          <strong>This file says more than it shows</strong>
+          <strong>{name} says more than it shows</strong>
           <button onClick={onOpen}>{groups.map((g) => g.title).slice(0, 3).join('. ')}{groups.length > 3 ? `, and ${groups.length - 3} more` : ''}. <b>See what’s inside</b></button>
           {partial && <p>{checked} {notes[0]}</p>}
         </div>
@@ -59,20 +61,26 @@ export function PdfFindings({ report, open, onOpen, onClose }: {
 /** Pages of the file, with a way to leave some of them out. */
 export function PageStrip({ pages, current, marked, busy, onGo, onToggle, children }: {
   children: ReactNode
-  pages: { number: number; name: string; out: boolean; skipped: boolean }[]; current: number
+  pages: { number: number; name: string; short: string; out: boolean; skipped: boolean }[]; current: number
   /** Pages with something that needs a look. */
   marked: ReadonlySet<number>; busy: boolean; onGo: (n: number) => void; onToggle: (n: number) => void
 }) {
   const page = pages[current - 1]!
+  const tabs = useRef<HTMLDivElement>(null)
+  // On a phone the tabs of a set scroll sideways. The open one stays in sight.
+  useEffect(() => {
+    const list = tabs.current, tab = list?.children[current - 1] as HTMLElement | undefined
+    if (list && tab) list.scrollLeft = tab.offsetLeft - list.offsetLeft - (list.clientWidth - tab.offsetWidth) / 2
+  }, [current, pages.length])
   return (
     <nav className="page-strip" aria-label="Pages">
-      {pages.length > 1 && <div>{pages.map((p) => (
+      {pages.length > 1 && <div ref={tabs}>{pages.map((p) => (
         <button key={p.number} aria-pressed={p.number === current} className={`${p.skipped ? 'skipped' : ''} ${marked.has(p.number) && !p.skipped ? 'marked' : ''}`}
-          aria-label={`${p.name}${p.skipped ? ', left out' : ''}${marked.has(p.number) && !p.skipped ? ', has something to review' : ''}`} onClick={() => onGo(p.number)}>{p.name.replace('Page ', '')}</button>
+          aria-label={`${p.name}${p.skipped ? ', left out' : ''}${marked.has(p.number) && !p.skipped ? ', has something to review' : ''}`} onClick={() => onGo(p.number)}>{p.short}</button>
       ))}</div>}
       {children}
       {pages.length > 1 && <button className="leave" disabled={busy || (page.skipped && !page.out)} onClick={() => onToggle(current)}>
-        {page.out ? `Put ${page.name.toLowerCase()} back` : page.skipped ? 'Nothing selected here' : `Leave out ${page.name.toLowerCase()}`}</button>}
+        {page.out ? `Put ${midway(page.name)} back` : page.skipped ? 'Nothing selected here' : `Leave out ${midway(page.name)}`}</button>}
     </nav>
   )
 }

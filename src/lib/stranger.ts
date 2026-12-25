@@ -42,5 +42,5 @@ const RULES: [Category, Rule][] = [
 
 export function localStranger(draft: Draft): Finding[] {
   const visible = draft.items.filter((i) => i.text !== null)
-  return [...linkedFindings(visible, draft.pdf), ...RULES.flatMap(([category, rule]) => rule(visible).map((f) => ({ category, ...f })))]
+  return [...linkedFindings(visible, draft.pdf, draft.files), ...RULES.flatMap(([category, rule]) => rule(visible).map((f) => ({ category, ...f })))]
 }

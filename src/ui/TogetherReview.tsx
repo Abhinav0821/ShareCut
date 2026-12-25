@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Finding, Verdict } from '../../shared/types.ts'
 import { union, type Region } from '../lib/model.ts'
+import { midway } from '../lib/fileset.ts'
 import { renderShared } from '../lib/render.ts'
 
 interface Page {
@@ -52,19 +53,20 @@ export function TogetherReview({ finding, pages, hidden, verdict, onCover, onClo
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState(false)
+  const what = pages[0]!.name.startsWith('Page') ? 'pages' : pages[0]!.name.startsWith('Screenshot') ? 'two screenshots' : 'files'
   const involved = pages.filter((page) => page.regions.some((r) => finding.clues.includes(r.id)))
   const home = pages.find((page) => page.regions.some((r) => r.id === finding.suggested))
   const choice = home?.regions.find((r) => r.id === finding.suggested)
   useEffect(() => { dialog.current?.showModal() }, [])
   return (
     <dialog ref={dialog} className="link-review" aria-labelledby="link-heading" onClose={onClose}>
-      <h2 id="link-heading">What the {pages[0]!.name.startsWith('Page') ? 'pages' : 'two screenshots'} reveal{pages[0]!.name.startsWith('Page') && ' together'}</h2>
+      <h2 id="link-heading">What the {what} reveal{what !== 'two screenshots' && ' together'}</h2>
       <p>{finding.claim}</p>
       <div className="clue-pair">
         {involved.map((page) => <Clue key={page.name} page={page} finding={finding} preview={preview} hidden={hidden} />)}
       </div>
       {choice ? <>
-        <p>Cover <strong>“{choice.text}”</strong> {home!.name.startsWith('Page') ? 'on' : 'in'} {home!.name.toLowerCase()} to break this link.</p>
+        <p>Cover <strong>“{choice.text}”</strong> {home!.name.startsWith('Page') ? 'on' : 'in'} {what === 'files' && 'the '}{midway(home!.name)} to break this link.</p>
         <p className="proof-note">{verdict.satisfied ? 'The suggested cover keeps the evidence the Recipient used.' : 'The Recipient still needs more evidence for your claim.'}</p>
         <button className="quiet" aria-pressed={preview} onClick={() => setPreview(!preview)}>{preview ? 'Show current copy' : 'Preview the cover'}</button>
       </> : <p>Review the highlighted details. I couldn’t find a single cover that breaks this link while keeping the evidence.</p>}

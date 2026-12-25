@@ -17,7 +17,7 @@ export const MAX_ITEMS = 600
 
 /** One region as the referees see it. `text` is null whenever the region is covered. */
 export interface DraftItem {
-  /** Which screenshot of a pair, or which page of a PDF. Missing means the first. */
+  /** Which screenshot of a pair, page of a PDF, or page of a mixed set. Missing means the first. */
   image?: number
   id: string
   row: number
@@ -28,6 +28,8 @@ export interface DraftItem {
 export interface Draft {
   /** The items are pages of one file and not separate screenshots. */
   pdf?: boolean
+  /** For a mixed set: which file each image or page belongs to, in order. */
+  files?: number[]
   audience: Audience
   claim: string
   evidence?: string[]
