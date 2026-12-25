@@ -1,5 +1,6 @@
 import { charactersIn, inkOf, likeness, SIGNS, type Sign } from './currency.ts'
 import { inkOnWhite } from './chatscreen.ts'
+import { withoutGrid } from './grid.ts'
 import { union, type Segment, type Word } from './model.ts'
 import { readLine } from './ocr.ts'
 
@@ -57,7 +58,9 @@ function lineOf(image: HTMLCanvasElement, x: number, y: number, w: number, h: nu
 }
 
 /** Looks at every amount again, closely: which sign it has, and whether its digits were read well. */
-export async function recheckMoney(image: HTMLCanvasElement, segments: Segment[]): Promise<Segment[]> {
+export async function recheckMoney(page: HTMLCanvasElement, segments: Segment[]): Promise<Segment[]> {
+  // The border of a table would count as another character.
+  const image = withoutGrid(page)
   const looks: Look[] = [], gone = new Set<Word>()
   const words = segments.flatMap((s) => s.words)
   const edges = words.filter((w) => /^[$€£¥₹]?\d[\d,]*\.\d{2}$/.test(w.text)).map((w) => w.box.x + w.box.w)
@@ -90,8 +93,13 @@ export async function recheckMoney(image: HTMLCanvasElement, segments: Segment[]
       look.sign = best![0]
       look.like = best![1]
       const count = digits.replace(/\D/g, '').length
+      if (word.rupee && !read) {
+        look.sure = look.hasSign = true
+        look.sign = '₹'
+        if (word.rupee === 'inside' && count > 1) look.digits = digits.replace(/^\d,?/, '')
+      }
       // The first character is no digit, although the reader took it for one. The others show that this font can be judged.
-      const odd = !look.sure && !read && chars.length >= count && digit < 0.5 && chars.slice(1).some((c) => c.w < c.h * 1.05 && likeness(ink, canvas.width, c).digit > 0.65)
+      const odd = !word.rupee && !look.sure && !read && chars.length >= count && digit < 0.5 && chars.slice(1).some((c) => c.w < c.h * 1.05 && likeness(ink, canvas.width, c).digit > 0.65)
       look.blurred = !look.sure && !read && digit < 0.5
       if (odd) {
         look.hasSign = true
@@ -99,7 +107,8 @@ export async function recheckMoney(image: HTMLCanvasElement, segments: Segment[]
       } else if (look.sure) look.hasSign = true
       else if (single && digit > 0.62 && digit > best![1] + 0.05 && !has(read)) look.hasSign = chars.length > count
       else look.hasSign = look.hasSign || chars.length > count
-      if ((word.conf < 80 || odd) && rereads-- > 0) {
+      // A sign that touches the first digit can't be cut off for another look.
+      if ((word.conf < 80 || odd) && !(word.rupee && chars.length < count) && rereads-- > 0) {
         // Digits only, without the sign that confused the first reading.
         const from = look.hasSign ? Math.max(0, chars[1]!.x - 4) : 0
         const pad = 14, line = document.createElement('canvas')

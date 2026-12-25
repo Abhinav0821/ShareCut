@@ -10,7 +10,8 @@ mkdirSync(out, { recursive: true })
 cpSync(join(root('tesseract.js'), 'dist/worker.min.js'), join(out, 'worker.min.js'))
 const core = root('tesseract.js-core')
 for (const f of readdirSync(core)) if (f.endsWith('lstm.wasm.js')) cpSync(join(core, f), join(out, f))
-cpSync(join(root('@tesseract.js-data/eng'), '4.0.0_best_int/eng.traineddata.gz'), join(out, 'eng.traineddata.gz'))
+// The browser fetches Hindi only when a picture seems to hold some.
+for (const lang of ['eng', 'hin']) cpSync(join(root(`@tesseract.js-data/${lang}`), `4.0.0_best_int/${lang}.traineddata.gz`), join(out, `${lang}.traineddata.gz`))
 
 // Fonts, character maps and decoders that some PDFs need. Each file is fetched only when a PDF asks for it.
 for (const dir of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) cpSync(join(root('pdfjs-dist'), dir), join('public/pdf', dir), { recursive: true })

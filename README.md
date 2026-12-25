@@ -157,7 +157,9 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 
 - A clean result means *our* Stranger found nothing. It is not a guarantee.
 - The on-device rules know many ways of giving away a home, a key, a routine or an illness, but not all. Of 20 new phrases they had never seen, 18 were found; the rules now include those too, so the on-device benchmark is a regression test and not a score.
-- OCR is English only and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
+- OCR reads English and Hindi and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
+- Hindi is read on the device too, with data that is fetched only when a picture seems to hold some. Labelled details, numbers, addresses, common names, surnames and titles such as श्री are found. Other names need a tap, and the on-device Stranger does not follow indirect clues in Hindi.
+- Lines of a bordered table are ignored while reading. On a tilted scan they can still spoil an amount, which is then marked "Check currency".
 - Chats are recognised by flat bubbles with a time in them. Bubbles with gradients, or without times, are read like any other picture.
 - In a chat screenshot, a name in small letters is found if it is in the title, is a common first name, or stands where names do, as in "spoke to…". Others need a tap. Some ordinary but rare words may be asked about.
 - ShareCut Text reads English. Its meaning check knows common function words and will miss sarcasm, idiom and subtle shifts, so read the result once. Nicknames and unusual names may need a tap.

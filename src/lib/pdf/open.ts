@@ -1,6 +1,8 @@
 import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'pdfjs-dist/types/src/display/api.js'
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { type Box, type Segment, type Word } from '../model.ts'
+import { plainDigits } from '../hindi.ts'
+import { recheckMoney } from '../money.ts'
 import { layout, readImage } from '../ocr.ts'
 import { onlyBefore, versionEnds } from './file.ts'
 import { gather, inspectField, type Leak, type PdfReport, type Scope } from './report.ts'
@@ -151,7 +153,8 @@ async function readPage(doc: PDFDocumentProxy, number: number, index: number, pa
   const links = annotations.flatMap((a) => (a.subtype === 'Link' && (a.url ?? a.unsafeUrl) ? [(a.url ?? a.unsafeUrl)!] : []))
   page.cleanup()
   const size = page.getViewport({ scale: 1, rotation })
-  return { page: { image, segments: layout(visible), read, paper: { w: size.width, h: size.height } }, leaks, links }
+  const seen = layout(visible.map((w) => ({ ...w, text: plainDigits(w.text) })))
+  return { page: { image, segments: words.length ? seen : await recheckMoney(image, seen), read, paper: { w: size.width, h: size.height } }, leaks, links }
 }
 
 interface Annotation {

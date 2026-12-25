@@ -6,7 +6,11 @@ import type { Look } from './wallpaper.ts'
 export interface Box { x: number; y: number; w: number; h: number }
 /** Something the device could not settle by itself, so the user is asked to look. */
 export type Doubt = 'contact' | 'currency' | 'amount' | 'message'
-export interface Word { text: string; conf: number; box: Box; doubt?: Doubt }
+export interface Word {
+  text: string; conf: number; box: Box; doubt?: Doubt
+  /** Another reading saw a rupee sign: in front of this number, or where its first digit was read. */
+  rupee?: 'before' | 'inside'
+}
 /** Words that sit together on one visual row. */
 export interface Segment { row: number; words: Word[]; box: Box }
 export interface Region {

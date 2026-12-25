@@ -1,5 +1,7 @@
 import type { Kind } from '../../shared/types.ts'
 import { EMAIL, UPI, SECRET, luhn } from '../../shared/patterns.ts'
+import { everyday } from './common.ts'
+import { hindiLabel, hindiSpans, isHindi } from './hindi.ts'
 import { union, type Region, type Segment, type Word } from './model.ts'
 
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*'
@@ -50,9 +52,6 @@ const LABELS: [Kind, RegExp][] = [
   ['address', /^(?:deliver(?:y|ed|ing)?\s*(?:to|address)|ship(?:ping|ped)?\s*(?:to|address)|billing address|address|drop(?:-| )?off)\b/i],
   ['name', /^(?:name|customer|account holder|passenger|patient|recipient|courier|driver|rider|cardholder|bill(?:ed)? to)\b/i],
   ['name', /^(?:(?:full|first|last|given|middle|father(?:['’]s)?|mother(?:['’]s)?|spouse|employee|applicant|student|guest|candidate|tenant|landlord|owner|beneficiary|payee|nominee|contact|consumer|account)(?:['’]s)?\s+name\b|(?:applicant|employee|tenant|landlord|guest|candidate|beneficiary|payee|nominee|consignee|sold to|served by|issued to)\s*(?::|$))/i],
-  // PDFs carry their own text, so Hindi labels can be recognised there even though OCR reads English only.
-  ['name', /^नाम\s*(?::|$)/],
-  ['address', /^पता\s*(?::|$)/],
   ['phone', /^(?:phone|mobile|tel|contact|call)\b/i],
   ['tracking', /^tracking\b/i],
   ['order', /^(?:order(?!\s+(?:details|delivered|placed|total|summary|status)\b)|booking|reference|ref|invoice|ticket|transaction|confirmation|receipt)\s*(?:id|no|number|ref|code|#)?\b/i],
@@ -92,7 +91,7 @@ function wordSpan(words: Word[], start: number, end: number): [number, number] {
 
 function labelKind(words: Word[]): Kind | undefined {
   const t = textOf(words)
-  return t.length <= 32 ? LABELS.find(([, re]) => re.test(t))?.[0] : undefined
+  return (t.length <= 32 ? LABELS.find(([, re]) => re.test(t))?.[0] : undefined) ?? hindiLabel(t)
 }
 
 function spansIn(words: Word[]): Span[] {
@@ -109,13 +108,14 @@ function spansIn(words: Word[]): Span[] {
       if (from >= 0 && free(from, to)) taken.push({ kind: k, from, to })
     }
   }
+  if (isHindi(text) || words.some((w) => isHindi(w.text))) for (const s of hindiSpans(words)) if (free(s.from, s.to)) taken.push(s)
   // Long digit runs that nothing recognised are treated as account numbers, not ignored.
   words.forEach((w, i) => {
     if (!free(i, i + 1)) return
     const digits = w.text.replace(/\D/g, '').length
     if (w.doubt === 'contact') taken.push({ kind: 'name', from: i, to: i + 1 })
     else if (digits >= 8) taken.push({ kind: 'account', from: i, to: i + 1 })
-    else if (w.conf < 40 && /[a-z0-9]{3,}/i.test(w.text)) taken.push({ kind: 'unclear', from: i, to: i + 1 })
+    else if (w.conf < 40 && (/[a-z0-9]{3,}/i.test(w.text) || (isHindi(w.text) && w.text.length > 2))) taken.push({ kind: 'unclear', from: i, to: i + 1 })
   })
   // Known first name, extended over a capitalised surname.
   words.forEach((w, i) => {
@@ -162,7 +162,10 @@ export function detect(segments: Segment[]): Region[] {
 
     // "Order SC-1234" or "Name: Maya Rao" carry label and value in one segment.
     const inline = own && !left ? words.findIndex((w) => /:$/.test(w.text)) : -1
-    if (own && inline >= 0 && inline < words.length - 1) {
+    // In a tight table the label and the name can run together: "Customer Priyanka Nair".
+    const person = own === 'name' && !left && inline < 0 && labelKind(words.slice(0, 1)) === 'name' ? words.slice(1, 4).filter((w, i, all) => all.slice(0, i + 1).every((o) => /^\p{Lu}[\p{Ll}'’-]+$/u.test(o.text))) : []
+    if (person.length > 1 && person.some((w) => !everyday(w.text)) && !NO_PERSON.test(textOf(person))) spans = [{ kind: 'name', from: 1, to: 1 + person.length }, ...spans.filter((s) => s.from > person.length)]
+    else if (own && inline >= 0 && inline < words.length - 1) {
       const from = inline + 1
       spans = [{ kind: own, from, to: words.length }, ...spans.filter((s) => s.to <= from)]
       if (own === 'address') addressRows = 3

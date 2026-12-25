@@ -43,7 +43,8 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const readShot = async (image: HTMLCanvasElement, progress: (n: number) => void, isDocument = false): Promise<Shot> => {
-  const segments = await readImage(image, progress)
+  // An ID is copied field by field from its English side, so nothing unread can slip through there.
+  const segments = await readImage(image, progress, (english) => !isDocument && documentType(english) === 'Other ID or document')
   if (isDocument || documentType(segments) !== 'Other ID or document') return { images: [image], regions: [], document: segments }
   const regions = await screenRegions(image, segments)
   if (!regions.length) throw new Error('I couldn’t find readable text. Try a clearer screenshot.')

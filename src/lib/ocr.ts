@@ -1,26 +1,29 @@
 import type { Worker } from 'tesseract.js'
+import { withoutGrid } from './grid.ts'
+import { looksHindi, mergeHindi } from './hindi.ts'
 import { union, type Segment, type Word } from './model.ts'
 
 let onProgress: (p: number) => void = () => {}
-let ready: Promise<Worker> | undefined
+type Language = 'eng' | 'hin'
+const ready: Partial<Record<Language, Promise<Worker>>> = {}
 
 /** The engine, its worker and language data are all served from this origin. */
-function worker(): Promise<Worker> {
-  ready ??= import('tesseract.js').then(({ createWorker }) =>
-    createWorker('eng', 1, {
+function worker(language: Language = 'eng'): Promise<Worker> {
+  const made = ready[language] ??= import('tesseract.js').then(({ createWorker }) =>
+    createWorker(language, 1, {
       workerPath: `${location.origin}/ocr/worker.min.js`,
       corePath: `${location.origin}/ocr`,
       langPath: `${location.origin}/ocr`,
       workerBlobURL: false,
-      logger: (m) => { if (m.status === 'recognizing text') onProgress(m.progress) },
+      logger: (m) => { if (m.status === 'recognizing text' && language === 'eng') onProgress(m.progress) },
     }),
   ).then(async (w) => {
     // Sparse layout: screenshots are scattered labels and values, not paragraphs.
     await w.setParameters({ tessedit_pageseg_mode: '11' as never })
     return w
   })
-  ready.catch(() => { ready = undefined })
-  return ready
+  made.catch(() => { delete ready[language] })
+  return made
 }
 
 /** One reading at a time, because the page settings belong to the shared worker. */
@@ -58,28 +61,36 @@ export function layout(words: Word[]): Segment[] {
   })
 }
 
-export async function readImage(image: HTMLCanvasElement, progress: (p: number) => void = () => {}): Promise<Segment[]> {
+/** `hindi` can decide from the English reading that a second one is not wanted. */
+export async function readImage(image: HTMLCanvasElement, progress: (p: number) => void = () => {}, hindi: (english: Segment[]) => boolean = () => true): Promise<Segment[]> {
   // Tesseract wants roughly 30px capitals; small screenshots are enlarged for reading only.
   const scale = image.width < 1100 ? Math.min(3, 1300 / image.width) : 1
-  let source = image
+  const plain = withoutGrid(image)
+  let source = plain
   if (scale > 1) {
     source = document.createElement('canvas')
     source.width = Math.round(image.width * scale)
     source.height = Math.round(image.height * scale)
-    source.getContext('2d')!.drawImage(image, 0, 0, source.width, source.height)
+    source.getContext('2d')!.drawImage(plain, 0, 0, source.width, source.height)
   }
-  const { data } = await inTurn(async () => {
-    const w = await worker()
-    onProgress = progress
-    return w.recognize(source, {}, { blocks: true, text: false })
-  })
-  const words = (data.blocks ?? []).flatMap((b) => b.paragraphs).flatMap((p) => p.lines).flatMap((l) => l.words)
-    .filter((x) => x.text.trim() && /[\p{L}\p{N}#@$€£₹•*]/u.test(x.text))
-    .map((x): Word => ({
-      text: x.text.trim(), conf: x.confidence,
-      box: { x: x.bbox.x0 / scale, y: x.bbox.y0 / scale, w: (x.bbox.x1 - x.bbox.x0) / scale, h: (x.bbox.y1 - x.bbox.y0) / scale },
-    }))
-  return layout(words)
+  const read = async (language: Language) => {
+    const { data } = await inTurn(async () => {
+      const w = await worker(language)
+      onProgress = progress
+      return w.recognize(source, {}, { blocks: true, text: false })
+    })
+    return (data.blocks ?? []).flatMap((b) => b.paragraphs).flatMap((p) => p.lines).flatMap((l) => l.words)
+      .filter((x) => x.text.trim() && /[\p{L}\p{N}#@$€£₹•*]/u.test(x.text))
+      .map((x): Word => ({
+        text: x.text.trim(), conf: x.confidence,
+        box: { x: x.bbox.x0 / scale, y: x.bbox.y0 / scale, w: (x.bbox.x1 - x.bbox.x0) / scale, h: (x.bbox.y1 - x.bbox.y0) / scale },
+      }))
+  }
+  const words = await read('eng')
+  const pixels = plain.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, plain.width, plain.height)
+  if (!looksHindi(pixels, words) || !hindi(layout(words))) return layout(words)
+  // Without the Hindi data the English reading still stands.
+  return layout(mergeHindi(words, await read('hin').catch(() => [])))
 }
 
 /** Reads one short line by itself, which works for text that is too small or too short to be found on a whole page. */
