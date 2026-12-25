@@ -205,6 +205,13 @@ describe('evidence and privacy regressions', () => {
     expect(documentFields(screen('XXXX XXXX 4821'), 'Aadhaar')[0]?.text).toBe('Aadhaar ending in 4821')
   })
 
+  it('drops what is left of another script and keeps the date of birth', async () => {
+    const { documentFields } = await import('../src/lib/documents.ts')
+    const line = (row: number, ...words: [string, number][]) => ({ row, box: { x: 0, y: row * 40, w: 300, h: 20 }, words: words.map(([text, conf], i) => ({ text, conf, box: { x: i * 60, y: row * 40, w: 50, h: 20 } })) })
+    const fields = documentFields([line(0, ['HRT', 20], ['far', 52]), line(1, ['aR@/DOB:', 0], ['01/01/1990', 96]), line(2, ['Asha', 92], ['Example', 92]), line(3, ['Aadhaar', 87], ['is', 95], ['proof', 95], ['of', 95], ['identity', 95])], 'Aadhaar')
+    expect(fields.map((f) => f.text)).toEqual(['DOB: 01/01/1990', 'Asha Example'])
+  })
+
   it('notices a misread digit by the check digit', async () => {
     const { digitsAddUp, documentFields } = await import('../src/lib/documents.ts')
     // The textbook example: 236 has the check digit 3.

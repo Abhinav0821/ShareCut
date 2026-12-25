@@ -109,7 +109,7 @@ async function chatRegions(image: HTMLCanvasElement, px: Pixels, raw: Segment[],
   }
   sheet.width = sheet.height = 0
 
-  const regions = detect(await recheckMoney(image, maskedDigits(px, chatContacts(layout(body)))))
+  const regions = detect(await recheckMoney(image, maskedDigits(px, chatContacts(layout(body), textOf(named.filter((w) => w.conf > 60))))))
     .map((r): Region => (photos.some((p) => inside(r.box, p)) ? { ...r, kind: 'unclear' } : r))
   const add = (r: Omit<Region, 'id' | 'row'>, letter = 'r') => {
     const same = regions.filter((o) => o.id[0] === letter).length
@@ -175,18 +175,26 @@ const AFTER_NAME = /^(?:said|says|told|asked|called|texted|replied|didn['’]?t|
  * People write names in small letters in a chat. A known first name is one wherever it stands. Another word that is not
  * an everyday one may be a name if it stands where names do. Either way it is covered and the user is asked.
  */
-export function chatContacts(segments: Segment[]): Segment[] {
-  return segments.map((s) => {
-    const words = s.words.map((w, i): Word => {
-      if (w.doubt || !/^\p{Ll}{3,}(?:['’]s)?[,.!?]*$/u.test(w.text)) return w
-      const bare = w.text.replace(/['’]s\b/, '').replace(/[^\p{L}]/gu, '')
-      if (FIRST_NAMES.has(bare)) return ALSO_WORDS.test(bare) ? w : { ...w, doubt: 'contact' }
-      const before = s.words[i - 1]?.text ?? '', after = s.words[i + 1]?.text ?? ''
-      const placed = BEFORE_NAME.test(before) || AFTER_NAME.test(after) || (/^to$/i.test(before) && /^(?:spoke|spoken|talk|talked|talking|speak|speaking)$/i.test(s.words[i - 2]?.text ?? ''))
-      return placed && w.conf > 60 && !everyday(bare) ? { ...w, doubt: 'contact' } : w
-    })
-    return { ...s, words }
-  })
+export function chatContacts(segments: Segment[], title = ''): Segment[] {
+  const plain = (w?: Word) => (w?.text ?? '').replace(/['’]s\b/, '').replace(/[^\p{L}]/gu, '')
+  const known = new Set(title.split(/\s+/).filter((w) => /^\p{Lu}\p{Ll}/u.test(w)).map((w) => w.toLowerCase().replace(/[^\p{L}]/gu, '')).filter((w) => w.length > 2 && !everyday(w) && !ALSO_WORDS.test(w)))
+  const name = (w: Word, i: number, all: Word[]): boolean => {
+    if (w.doubt || !/^\p{L}{3,}(?:['’]s)?[,.!?]*$/u.test(w.text)) return false
+    const word = plain(w), bare = word.toLowerCase(), small = word === bare
+    if (known.has(bare)) return true
+    if (FIRST_NAMES.has(bare)) return small && !ALSO_WORDS.test(bare)
+    // A capital at the start of a message says nothing, and all capitals is shouting.
+    if (w.conf <= 60 || everyday(bare) || (!small && (i === 0 || !/^\p{Lu}\p{Ll}+$/u.test(word)))) return false
+    const before = plain(all[i - 1]), after = plain(all[i + 1]), later = plain(all[i + 2])
+    return BEFORE_NAME.test(before) || AFTER_NAME.test(all[i + 1]?.text ?? '') || /^ne$/i.test(after) ||
+      (/^to$/i.test(before) && /^(?:spoke|spoken|talk|talked|talking|speak|speaking)$/i.test(plain(all[i - 2]))) ||
+      (/^and$/i.test(before) && /^(?:me|i|you|he|she|him|her)$/i.test(plain(all[i - 2]))) || (/^and$/i.test(after) && /^(?:me|i)$/i.test(later)) ||
+      (/^(?:is|was|will)$/i.test(after) && /^(?:coming|going|here|asking|waiting|sick|late|calling|sleeping|leaving|joining|angry|upset|busy|come|bring|join|call|tell)$/i.test(later)) ||
+      (/^(?:ko|se)$/i.test(after) && /^(?:bol|bolo|bata|batao|puch|pucho|poocho|call|bhej|bhejo|de|dedo|bula|bulao|baat|mil|milna|mila)/i.test(later))
+  }
+  // Once a word is known to be a name, it is one in every message.
+  for (const { words } of segments) words.forEach((w, i) => { if (name(w, i, words)) known.add(plain(w).toLowerCase()) })
+  return segments.map((s) => ({ ...s, words: s.words.map((w, i): Word => (name(w, i, s.words) ? { ...w, doubt: 'contact' } : w)) }))
 }
 
 /** Dots that hide part of a number are often not read at all. What is left is two short numbers with something drawn between them. */

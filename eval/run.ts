@@ -31,6 +31,6 @@ for (const [name, key] of Object.entries(systems)) {
 md += `\n## What ShareCut missed\n\n`
 const misses = results.flatMap((r) => r.sharecut.filter((t) => (t.role === 'evidence' ? t.covered > 0.1 : t.covered < 0.9)).map((t) => `- ${r.id}: ${t.role} “${t.text}”`))
 md += misses.length ? misses.join('\n') : 'Nothing in this set.'
-md += `\n\n## How to read this\n\n- An item counts as hidden when at least 90% of its width is covered, and as kept when at most 10% is.\n- The screenshots and the rules were written by the same people, so treat these as a regression test and not as real-world accuracy. Some clues were deliberately phrased in ways the rules do not know.\n- "Format matching only" is our own stand-in for a category-based redactor, not a measurement of any product.\n`
+md += `\n\n## How to read this\n\n- An item counts as hidden when at least 90% of its width is covered, and as kept when at most 10% is.\n- The screenshots and the rules were written by the same people, so treat these as a regression test and not as real-world accuracy. The on-device rules were extended after its misses were known, so a full score here shows that nothing broke, not that nothing can be missed. On 20 new phrases the rules had never seen, 18 were found.\n- "Format matching only" is our own stand-in for a category-based redactor, not a measurement of any product.\n`
 writeFileSync(gemini ? (process.env.EVAL_OUT ?? 'eval/RESULTS-GEMINI.md') : 'eval/RESULTS.md', md)
 console.log(md)

@@ -52,6 +52,9 @@ which while white who whoever whole whom whose why wide wife wifi wild will win 
 wrote yard yay yeah year yellow yep yes yesterday yet yogurt you young your yours yourself yup zero zone
 aaj aap abhi acha accha aise aur baad bas behen beta bhai bhaiya bhi bohot bol bolo chal chalo char dada dadi dekh dekho didi do dost ek gaya ghar haan hai han hain hoga hum kaam kab kaise kal kar karke karna karo karte kaun ke khana ki ko koi kuch kya
 kyu log mai main maine mat matlab mera mere mujhe nahi nai nana nani nhi par paise pehle phir raha sab sabko sahi saath sir teri tera thik theek toh tum tu usko usse woh wala yaar yahan ye yeh
+unko isko usko inko kisi kisko kisne usne isne unhone unhe bacche bache log logo sabne maa baap papaji chacha chachi mama mami nana masi bua dost doston pyaar paisa kaunsa kitna kitne kitni wahi yahi matlab bilkul accha thoda zyada jaldi baat bata batao pata chalega lena dena diya diye liya liye
+amazon uber ola swiggy zomato netflix google gmail youtube instagram insta spotify paytm gpay flipkart blinkit zepto phonepe airtel jio amul maggi facebook twitter linkedin github chatgpt claude gemini myntra ikea dominos
+meetup hangout reunion batch contractor plumber electrician carpenter tailor painter cleaner maid watchman guard mechanic
 asap btw bday brb dm dude etc fam fyi gang guys idk imo info insta irl lmao lmk lunch msg msgs nvm omg pls plz ppl ppt pdf ping rn sup thx tho tmr tmrw tomo ty ur wanna gonna gotta whatsapp zoom`.split(/\s+/))
 
 /** Also knows ordinary endings, such as "slides", "asked" or "studying". */

@@ -1,4 +1,4 @@
-import type { Segment } from './model.ts'
+import type { Segment, Word } from './model.ts'
 
 export const DOCUMENTS = ['Aadhaar', 'PAN card', 'Passport', 'Other ID or document'] as const
 export type DocumentType = typeof DOCUMENTS[number]
@@ -47,13 +47,26 @@ function aadhaarIn(line: string): { number?: string; vid?: string; unsure?: bool
   return { number, vid, unsure }
 }
 
+/** What is printed on every card says nothing about its owner. */
+const PRINTED = /\b(?:proof of (?:identity|citizenship)|citizenship|should be used|verification|authentication|offline XML|QR code|uidai|help@|www\.|1947)\b/i
+
+/** The readable part of a line. Another script comes back as scraps of Latin letters that the reader itself doubts. */
+function legible(words: Word[]): string {
+  let from = 0, to = words.length
+  while (from < to && words[from]!.conf < 45) from++
+  while (to > from && words[to - 1]!.conf < 45) to--
+  const kept = words.slice(from, to), text = kept.map((w) => w.text).join(' ')
+  const sure = kept.reduce((sum, w) => sum + w.conf, 0) / (kept.length || 1)
+  return sure >= 70 && (/\p{L}{3}|\d{2}/u.test(text) || /^[MF]$/.test(text)) ? text : ''
+}
+
 export function documentFields(segments: Segment[], type: DocumentType) {
-  const rows = new Map<number, string[]>(), sure = new Map<number, number[]>()
+  const rows = new Map<number, string[]>(), read = new Map<number, Word[]>()
   for (const s of segments) {
     const words = rows.get(s.row) ?? []
     words.push(...s.words.map((word) => word.text))
     rows.set(s.row, words)
-    sure.set(s.row, [...(sure.get(s.row) ?? []), ...s.words.map((word) => word.conf)])
+    read.set(s.row, [...(read.get(s.row) ?? []), ...s.words])
   }
   const fields: { id: number; text: string; label: string }[] = []
   const seen = new Set<string>()
@@ -90,12 +103,14 @@ export function documentFields(segments: Segment[], type: DocumentType) {
       const end = labelled?.[2]!.replace(/[^A-Z0-9]/gi, '').slice(-4)
       if (labelled && end && /^\d{4}$/.test(end) && !/aadhaa?r|uid/i.test(line)) add(`${labelled[1]!.trim()} ending in ${end}`, 'Partial number')
     } else {
-      const label = /expir|valid (?:until|to)|date of expiration/i.test(line) ? 'Expiry' :
-        /birth|\bdob\b/i.test(line) ? 'Date of birth' : /address/i.test(line) ? 'Address' :
-        /\bname\b/i.test(line) ? 'Name' : 'Text'
-      // Text in another script is read as scraps of Latin letters. Nobody would pick those.
-      const clear = sure.get(id)!.reduce((sum, conf) => sum + conf, 0) / words.length
-      if (label !== 'Text' || (clear >= 60 && /\p{L}{3}|\d{2}/u.test(line)) || /^[MF]$/.test(line)) add(line, label)
+      const clean = legible(read.get(id)!)
+      if (!clean || (type === 'Aadhaar' && (PRINTED.test(clean) || /^[\d\s-]+$/.test(clean)))) continue
+      const label = /expir|valid (?:until|to)|date of expiration/i.test(clean) ? 'Expiry' :
+        /birth|\bdob\b/i.test(new RegExp(DATE.source).test(clean) ? line : clean) ? 'Date of birth' : /address/i.test(clean) ? 'Address' :
+        /\bname\b/i.test(clean) ? 'Name' : 'Text'
+      // Both languages stand on one line of an ID, and only the English label can be read.
+      const born = label === 'Date of birth' ? clean.match(/\b(?:DOB|date of birth|year of birth)\b.*$/i)?.[0] ?? `DOB: ${clean.match(DATE)?.[0] ?? clean}` : undefined
+      add(born ?? clean, label)
     }
   }
   return fields

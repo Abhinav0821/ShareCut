@@ -121,7 +121,7 @@ With Gemini, requests go to Google through the paid API tier, whose terms say co
 
 ## Results
 
-The earlier benchmark covers 40 synthetic screenshots from the receipt, delivery, chat, banking and error flows. It predates document mode and the latest verification changes. Every miss is listed in [eval/RESULTS.md](eval/RESULTS.md) (on-device) and [eval/RESULTS-GEMINI.md](eval/RESULTS-GEMINI.md).
+The earlier benchmark covers 40 synthetic screenshots from the receipt, delivery, chat, banking and error flows. The table is from before the on-device rules were extended with its misses. They now hide everything in this set, which makes it a regression test; on 20 new phrases they had never seen, they found 18. The latest runs are in [eval/RESULTS.md](eval/RESULTS.md) (on-device) and [eval/RESULTS-GEMINI.md](eval/RESULTS-GEMINI.md).
 
 | | Identifiers hidden | Indirect clues hidden | Proof kept |
 |---|---|---|---|
@@ -156,9 +156,10 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 ## Limits
 
 - A clean result means *our* Stranger found nothing. It is not a guarantee.
+- The on-device rules know many ways of giving away a home, a key, a routine or an illness, but not all. Of 20 new phrases they had never seen, 18 were found; the rules now include those too, so the on-device benchmark is a regression test and not a score.
 - OCR is English only and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
 - Chats are recognised by flat bubbles with a time in them. Bubbles with gradients, or without times, are read like any other picture.
-- In a chat screenshot, a name in small letters is found if it is a common first name or stands where names do, as in "spoke to…". Others need a tap.
+- In a chat screenshot, a name in small letters is found if it is in the title, is a common first name, or stands where names do, as in "spoke to…". Others need a tap. Some ordinary but rare words may be asked about.
 - ShareCut Text reads English. Its meaning check knows common function words and will miss sarcasm, idiom and subtle shifts, so read the result once. Nicknames and unusual names may need a tap.
 - The PDF check compares pictures of the page, so very unusual files can fool it. It does not look for scripts, and it checks only the pages you open. Up to three earlier versions are compared, by their text and not their pictures.
 - In a mixed set, the device rules compare labelled facts (job, workplace, start date), shared references and duty rosters. Links put in other words need Gemini, and a mixed review makes more Gemini calls than a single picture.

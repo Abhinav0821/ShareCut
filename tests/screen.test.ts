@@ -103,6 +103,20 @@ describe('everyday words', () => {
     expect(read('#travel', '#fitness goals', 'mid-2024 plan', 'covid-2019 rules').filter((r) => r.kind === 'order')).toEqual([])
     expect(kindOf(read('SC-48213'), 'SC')).toBe('order')
   })
+  it('covers the whole of a flat address in a sentence', () => {
+    expect(read('The address is Flat 12, Rose Court').find((r) => r.kind === 'address')?.text).toBe('Flat 12, Rose Court')
+    expect(read('Come to B-204 Palm Heights today').find((r) => r.kind === 'address')?.text).toBe('B-204 Palm Heights')
+  })
+  it('follows a name through the whole chat', () => {
+    const names = (title: string, ...rows: string[]) => detect(chatContacts(screen(...rows), title)).filter((r) => r.kind === 'name').map((r) => r.text)
+    expect(names('Zubin Contractor', 'zubin come fast', 'the contractor is here')).toEqual(['zubin'])
+    expect(names('Weekend meetup', 'the meetup moved')).toEqual([])
+    expect(names('', 'spoke to zubeen', 'zubeen loved it', 'Zubeen!')).toEqual(['zubeen', 'zubeen', 'Zubeen!'])
+    expect(names('', 'zubeen is coming')).toEqual(['zubeen'])
+    expect(names('', 'me and zubeen')).toEqual(['zubeen'])
+    expect(names('', 'zubeen ko bol do')).toEqual(['zubeen'])
+    expect(names('', 'usko bol do', 'order from Swiggy', 'call Uber', 'thermodynamics is hard', 'mummy ne bola', 'dinner is late')).toEqual([])
+  })
   it.each(['priya said yes', 'spoke to zubeen', 'from arjun', 'hi zubeen'])('finds the name in "%s"', (line) =>
     expect(detect(chatContacts(screen(line))).filter((r) => r.kind === 'name' && r.doubt === 'contact')).toHaveLength(1))
 })

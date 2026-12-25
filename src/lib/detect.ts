@@ -30,6 +30,8 @@ const PATTERNS: [Kind, RegExp][] = [
   ['order', /\border\s*#\s*\d+\b/i],
   // Capitals only, and a digit: "#travel" and "mid-2024" are ordinary words.
   ['order', /#\s?(?=[A-Z-]*\d)[A-Z0-9][A-Z0-9-]{4,}\b|\b(?!(?:COVID|SEM|MID|PRE|POST|EARLY|LATE|FY|AY)-(?:19|20)\d{2}\b)[A-Z]{2,5}-[A-Z0-9-]*\d{3,}[A-Z0-9-]*\b/],
+  ['address', /\b(?:[Aa]pt|[Ff]lat|[Uu]nit|[Ss]uite|[Aa]partment)\.?\s?#?\d+[A-Z]?,?(?:\s+[A-Z][\w']+){1,3}\b/],
+  ['address', /\b[A-Z]{0,2}-?\d{1,4}[A-Z]?,?\s+(?:[A-Z][\w']+\s+){1,3}(?:Heights|Towers?|Residency|Apartments|Enclave|Court|Mansion|Villas?|Society|Chambers)\b/],
   ['address', new RegExp(`\\b\\d{1,5}[A-Za-z]?,?\\s+(?:[A-Z][\\w']+\\s+){1,3}${STREET}\\b[.,]?(?:.*)`, 'i')],
   ['address', /\b(?:apt|flat|unit|suite|apartment)\.?\s?#?\d+[A-Z]?\b/i],
   ['address', /[A-Z][a-zA-Z ]+,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/],
