@@ -8,7 +8,7 @@ import { UNSURE_CURRENCY, firstPass, toDraft, type Box, type Region, type Word }
 import { sameWallpaper, lookOf } from '../src/lib/wallpaper.ts'
 import { addsUp, agreeOnSign, billEdges, type Look } from '../src/lib/money.ts'
 import { layout } from '../src/lib/ocr.ts'
-import { compareExport } from '../src/lib/render.ts'
+import { compareExport, outsideCorners, pad } from '../src/lib/render.ts'
 import { chatContacts, clearOf } from '../src/lib/screen.ts'
 import { screen } from './core.test.ts'
 
@@ -223,6 +223,32 @@ describe('chat layout', () => {
     const got = chatScreen(px, layout(words.filter((w) => w.text !== 'Zubin')))!
     expect(got.header).toBeUndefined()
     expect(got.unreadHeader).toBeDefined()
+  })
+  it('keeps the drawn contact cover off the clock and the first message', () => {
+    const drawn = (b: Box) => pad({ id: '', kind: 'name', text: '', row: 0, box: b })
+    // A picture beside the name read as one very tall word.
+    const tall = words.map((w) => (w.text === 'Zubin' ? { ...w, box: { ...w.box, y: 80, h: 84 } } : w))
+    const cover = drawn(chatScreen(px, layout(tall))!.header!)
+    expect(cover.y + cover.h).toBeLessThanOrEqual(212)
+    expect(cover.y).toBeLessThanOrEqual(70)
+    expect(cover.y + cover.h).toBeGreaterThanOrEqual(164)
+    const unread = drawn(chatScreen(px, layout(words.filter((w) => w.text !== 'Zubin')))!.unreadHeader!)
+    expect(unread.y).toBeGreaterThanOrEqual(40)
+    expect(unread.y + unread.h).toBeLessThanOrEqual(212.1)
+    // A message scrolled up behind the bar does not leave the lower part of the picture open.
+    const raised = messages.map((b, i): [Box, number] => [i ? b : { ...b, y: 165, h: 105 }, 240])
+    const under = painted(800, 1000, [[{ x: 0, y: 0, w: 800, h: 160 }, 250], [{ x: 100, y: 70, w: 60, h: 60 }, 60], ...raised])
+    const low = drawn(chatScreen(under, layout(words.filter((w) => w.text !== 'Zubin')))!.unreadHeader!)
+    expect(low.y + low.h).toBeGreaterThan(205)
+  })
+  it('finds the artwork in the round corners of a message, and nothing else', () => {
+    const side = 20, h = 60, data = new Uint8ClampedArray(side * h * 4)
+    const round = (x: number, y: number) => { const k = Math.min(y, h - 1 - y); return k < side && x < side && (side - x) ** 2 + (side - k) ** 2 > side ** 2 }
+    for (let y = 0; y < h; y++) for (let x = 0; x < side; x++) data.set(round(x, y) ? [30, 40, 90, 255] : [35, 38, 36, 255], (y * side + x) * 4)
+    const cut = new Map(outsideCorners({ width: side, height: h, data }, false).map(([row, , end]) => [row, end]))
+    for (let y = 0; y < h; y++) for (let x = 0; x < side; x++) expect(x < (cut.get(y) ?? 0)).toBe(round(x, y))
+    // A square one, and one with a tail in the corner, lose nothing.
+    expect(outsideCorners({ width: side, height: h, data: data.map((_, i) => (i % 4 === 3 ? 255 : 36)) }, true)).toEqual([])
   })
   it('finds shapes worth reading when artwork hid the times', () => {
     expect(chatScreen(px, layout(words.slice(0, 2)))).toBeUndefined()

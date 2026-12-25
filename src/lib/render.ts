@@ -2,11 +2,12 @@ import { detect } from './detect.ts'
 import type { Kind } from '../../shared/types.ts'
 import type { Segment, Region } from './model.ts'
 import { readLike } from './screen.ts'
+import { MARGIN } from './chatscreen.ts'
 
 const PLAIN = '#8d8794'
 
 export const pad = (r: Region) => {
-  const p = r.kind === 'picture' || r.kind === 'manual' ? 0 : Math.max(2, r.box.h * 0.22)
+  const p = r.kind === 'picture' || r.kind === 'manual' ? 0 : Math.max(2, r.box.h * MARGIN)
   // OCR sometimes drops the isolated first-person pronoun before a solo-duty statement.
   if (r.kind === 'text' && /^am the only\b/i.test(r.text)) {
     return { x: r.box.x - r.box.h, y: r.box.y - p, w: r.box.w + r.box.h + p, h: r.box.h + 2 * p }
@@ -50,9 +51,37 @@ export function paintBackground(ctx: CanvasRenderingContext2D, image: HTMLCanvas
   for (const b of around) {
     const x = Math.max(0, Math.floor(b.x)), y = Math.max(0, Math.floor(b.y))
     const w = Math.min(image.width - x, Math.ceil(b.w)), h = Math.min(image.height - y, Math.ceil(b.h))
-    if (w > 0 && h > 0) ctx.drawImage(image, x, y, w, h, x, y, w, h)
+    if (w <= 0 || h <= 0) continue
+    ctx.drawImage(image, x, y, w, h, x, y, w, h)
+    const side = Math.floor(Math.min(image.width * 0.05, w / 2, h / 2))
+    if (side < 4) continue
+    const from = image.getContext('2d', { willReadFrequently: true })!
+    for (const right of [false, true]) {
+      const at = from.getImageData(right ? x + w - side : x, y, side, h)
+      for (const [row, start, end] of outsideCorners(at, right)) ctx.fillRect(x + (right ? w - end : start), y + row, end - start, 1)
+    }
   }
   ctx.restore()
+}
+
+/**
+ * Messages have round corners, and the artwork shows in them. For one side of a message, gives the stretches of each row,
+ * counted from the outer edge, that lie outside the round corner and are not the message's own colour. A tail stays.
+ */
+export function outsideCorners({ width: side, height: h, data }: { width: number; height: number; data: Uint8ClampedArray }, right: boolean): [number, number, number][] {
+  const pixel = (d: number, row: number) => (row * side + (right ? side - 1 - d : d)) * 4
+  const own = pixel(Math.min(side - 1, Math.ceil(side * 0.2)), h >> 1)
+  const out: [number, number, number][] = []
+  for (let k = 0; k < side; k++) for (const row of [k, h - 1 - k]) {
+    const reach = Math.ceil(side - Math.sqrt(side * side - (side - k) ** 2))
+    let start = -1
+    for (let d = 0; d <= reach; d++) {
+      const other = d < reach && [0, 1, 2].some((c) => Math.abs(data[pixel(d, row) + c]! - data[own + c]!) > 14)
+      if (other && start < 0) start = d
+      if (!other && start >= 0) { out.push([row, start, d]); start = -1 }
+    }
+  }
+  return out
 }
 
 export const toBlob = (c: HTMLCanvasElement) =>

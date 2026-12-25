@@ -147,6 +147,11 @@ export function chatScreen(px: Pixels, segments: readonly Segment[]): ChatScreen
   return { bubbles, photos: merged, ...strip, artwork: hasArtwork(px, [...bubbles, ...merged], first) }
 }
 
+/** The share of its height that a cover is drawn beyond its box, as in `pad`. */
+export const MARGIN = 0.22
+/** How far down the contact bar reaches, as a share of the width. A message can start above that, scrolled up behind the bar. */
+const BAR = 0.265
+
 /** The name at the top, with room for the picture next to it. Only a strip with buttons or a picture counts as one. */
 function contactStrip(px: Pixels, words: Word[], bubbles: Box[], below: number): Pick<ChatScreen, 'header' | 'title' | 'unreadHeader'> | undefined {
   const { width: w } = px
@@ -158,11 +163,15 @@ function contactStrip(px: Pixels, words: Word[], bubbles: Box[], below: number):
     // Between the clock and the first message there is a picture or a name that the reader missed.
     const top = status ? status.box.y + status.box.h + 6 : 0
     const strip = { x: 0, y: top, w: w * 0.68, h: below - top - 6 }
-    return strip.h > w * 0.07 && edgesIn(px, strip) > 0.004 ? { unreadHeader: strip } : undefined
+    if (strip.h <= w * 0.07 || edgesIn(px, strip) <= 0.004) return
+    // Covers are drawn with a margin, which must not reach the clock or the first message either.
+    const inner = Math.max(strip.h, w * BAR - top) / (1 + MARGIN * 2)
+    return { unreadHeader: { ...strip, y: top + inner * MARGIN, h: inner } }
   }
   const top = under.reduce((a, b) => (b.box.y < a.box.y ? b : a))
   const line = under.filter((x) => Math.abs(x.box.y - top.box.y) < top.box.h * 0.9)
-  const size = Math.max(...line.map((x) => x.box.h))
+  // A picture read as one tall letter must not make the whole strip grow with it.
+  const size = Math.min(w * 0.05, Math.max(...line.map((x) => x.box.h)))
   const title = union(line.map((x) => x.box))
   const lower = under.filter((x) => x.box.y > title.y + size * 0.5 && x.box.y < title.y + size * 3 && x.box.h < size * 1.1)
   const all = union([title, ...lower.map((x) => x.box)])
@@ -173,9 +182,12 @@ function contactStrip(px: Pixels, words: Word[], bubbles: Box[], below: number):
   const x = Math.max(0, centred ? Math.min(all.x, w / 2 - size * 3) - size * 0.4 : all.x - size * 5)
   const y = Math.max(status ? status.box.y + status.box.h + 2 : 0, all.y - size * (centred ? 5 : 1.4))
   const right = centred ? Math.max(all.x + all.w, w / 2 + size * 3) + size * 0.4 : all.x + all.w + size * 0.4
-  const pad = size * 0.35
+  const pad = size * 0.35, end = all.y + all.h
+  // The margin around the cover stops at the first message, but never uncovers what was read.
+  const next = Math.max(w * BAR, Math.min(...bubbles.filter((b) => b.y >= end + size * 0.4).map((b) => b.y)))
+  const tall = Math.max(end + size * 0.5, all.y + size * 2.3) - y
   return {
-    header: { x, y, w: Math.min(w, right) - x, h: Math.max(all.y + all.h + size * 0.5, all.y + size * 2.3) - y },
+    header: { x, y, w: Math.min(w, right) - x, h: Math.max(end - y, Math.min(tall, (next - 2 - y) / (1 + MARGIN))) },
     title: { x: all.x - pad, y: all.y - pad, w: all.w + pad * 2, h: all.h + pad * 2 },
   }
 }
