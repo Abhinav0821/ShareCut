@@ -128,14 +128,21 @@ function meetingChange(d: Draft): Verdict {
   return { satisfied: true, say: `The announcement shows the new time, ${first.replace(/[.,;!?]+$/, '')}.`, reliedOn: ids([...changed, ...latest.filter((t) => t !== undefined)]), needs: [] }
 }
 
-/** An office needs to know whose document it is. Uncovering a name is the user's choice alone. */
-function withOwner(d: Draft, v: Verdict): Verdict {
-  if (d.audience !== 'office' || seen(d).some((i) => i.kind === 'name')) return v
-  const names = covered(d, 'name')
-  if (!names.length) return v
+/**
+ * An office needs to know whose document it is. Uncovering a name is the user's choice alone.
+ * Only the file that holds the evidence can answer that: a name in another file may be anybody's.
+ */
+function withOwner(d: Draft, v: Verdict, proof: DraftItem[] = []): Verdict {
+  if (d.audience !== 'office') return v
+  const files = proof.length ? [...new Set(proof.map((i) => fileOf(d, i)))] : [undefined]
+  const hidden = files.flatMap((file) => {
+    const names = d.items.filter((i) => i.kind === 'name' && (file === undefined || fileOf(d, i) === file))
+    return names.some((i) => i.text !== null) ? [] : names.slice(0, 1)
+  })
+  if (!hidden.length) return v
   return {
     ...v, satisfied: false, say: v.satisfied ? `${v.say} I still need to see whose document this is.` : v.say,
-    needs: [...v.needs, { id: names[0]!.id, why: 'to see whose document this is' }],
+    needs: [...v.needs, ...hidden.map((i) => ({ id: i.id, why: 'to see whose document this is' }))],
   }
 }
 
@@ -146,16 +153,36 @@ const rank = (text: string) => (/\b(?:net|take[- ]home)\b/i.test(text) ? 0 : /\b
 function income(d: Draft): Verdict {
   const rows = [...new Set(d.items.filter((i) => i.kind === 'amount').map((i) => i.row))]
     .filter((r) => PAY.test(rowText(d, r))).sort((a, b) => rank(rowText(d, a)) - rank(rowText(d, b)))
-  const best = rows.find((r) => seen(d).some((i) => i.row === r && i.kind === 'amount'))
-  if (best === undefined) return withOwner(d, {
+  const amountIn = (r: number) => seen(d).find((i) => i.row === r && i.kind === 'amount')
+  const readable = rows.filter(amountIn)
+  if (!readable.length) return withOwner(d, {
     satisfied: false, say: 'I can’t see an amount labeled as pay or salary.', reliedOn: [],
     needs: covered(d, 'amount').filter((i) => rows.includes(i.row)).map((i) => ({ id: i.id, why: 'it may be your pay' })),
   })
-  const row = seen(d).filter((i) => i.row === best)
-  const period = seen(d).filter((i) => i.kind === 'date' && /\b(?:pay(?:ment)?|period|month|issued)\b/i.test(rowText(d, i.row)))
-  const dated = period.flatMap((p) => seen(d).filter((i) => i.row === p.row))
-  const amount = row.find((i) => i.kind === 'amount')!
-  return withOwner(d, { satisfied: true, say: `I can read “${clip(row.map((i) => i.text).join(' '))}”.`, reliedOn: [...new Set(ids([...row.filter((i) => i.kind === 'text'), amount, ...dated]))], needs: [] })
+  const chosen = readable.filter((r) => d.items.some((i) => i.row === r && i.kind === 'amount' && d.evidence?.includes(i.id)))
+  const label = (r: number) => seen(d).filter((i) => i.row === r && i.kind !== 'amount').map((i) => i.text!.toLowerCase().replace(/[^\p{L}]/gu, '')).join('')
+  const first = readable[0]!, key = (r: number) => amountKey(amountIn(r)!.text!)
+  // Gross and net pay on one payslip are no conflict. Two different net amounts are, and so is pay from two files.
+  const equal = readable.filter((r) => rank(rowText(d, r)) === rank(rowText(d, first)))
+  const rivals = equal.filter((r) => key(r) !== key(first) && (fileOf(d, amountIn(r)!) !== fileOf(d, amountIn(first)!) || label(r) === label(first)))
+  if (!chosen.length && rivals.length) {
+    const amounts = [first, ...rivals]
+    return { satisfied: false, say: `I can see ${new Set(amounts.map(key)).size} different pay amounts. Choose Keep this visible and tap the one you mean.`, reliedOn: amounts.map((r) => amountIn(r)!.id), needs: [] }
+  }
+  const proves = (used: number[]) => {
+    const files = new Set(used.map((r) => fileOf(d, amountIn(r)!)))
+    const period = seen(d).filter((i) => i.kind === 'date' && files.has(fileOf(d, i)) && /\b(?:pay(?:ment)?|period|month|issued)\b/i.test(rowText(d, i.row)))
+    const lines = seen(d).filter((i) => (used.includes(i.row) && ['text', 'amount'].includes(i.kind)) || period.some((p) => p.row === i.row))
+    const read = `“${clip(rowText(d, used[0]!))}”`
+    return withOwner(d, {
+      satisfied: true, say: used.length > 1 ? `I can read ${read} and ${used.length - 1} more that you chose.` : `I can read ${read}.`,
+      reliedOn: [...new Set(ids(lines))], needs: [],
+    }, used.map((r) => amountIn(r)!))
+  }
+  if (chosen.length) return proves(chosen)
+  // The same pay in two files: the one that also says whose it is proves more.
+  const same = equal.filter((r) => key(r) === key(first)).map((r) => proves([r]))
+  return same.find((v) => v.satisfied) ?? same[0]!
 }
 
 const SENT = /\b(?:paid|payment|transfer(?:red)?|sent|debited|rent|standing order|direct debit|neft|imps|rtgs|upi)\b/i
@@ -169,7 +196,7 @@ function paid(d: Draft): Verdict {
   })
   if (rows.length > 1) return { satisfied: false, say: `I can see ${rows.length} payments. Choose Keep this visible and tap the one you mean.`, reliedOn: [], needs: [] }
   const row = seen(d).filter((i) => i.row === rows[0])
-  return withOwner(d, { satisfied: true, say: `I can read the payment of ${entries[0]!.text}.`, reliedOn: ids(row.filter((i) => ['text', 'amount', 'date'].includes(i.kind))), needs: [] })
+  return withOwner(d, { satisfied: true, say: `I can read the payment of ${entries[0]!.text}.`, reliedOn: ids(row.filter((i) => ['text', 'amount', 'date'].includes(i.kind))), needs: [] }, entries.slice(0, 1))
 }
 
 function whatWasSaid(): Verdict {

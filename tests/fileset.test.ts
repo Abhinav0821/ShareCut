@@ -40,7 +40,51 @@ describe('a mixed set', () => {
   it('sees whose document it is when a writer describes themselves the same way', () => {
     const found = find([slip(), said('I am the only night baker at Elm Street now')], [1, 2])
     expect(found[0]?.claim).toMatch(/same job and workplace/)
-    expect(find([slip(), said('I am the only night', 'baker here')], [1, 2])[0]?.claim).toMatch(/same job as/)
+    expect(find([slip(), said('I am the only night', 'baker here')], [1, 2])[0]?.claim).toMatch(/same job as in/)
+  })
+  it.each([
+    ['a denial', ['I am not the night baker at Elm Street']], ['a contraction', ["I'm not the night baker at Elm Street"]],
+    ['the past', ['I am no longer the night baker at Elm Street']], ['reported denial', ["It isn't true that I'm the night baker"]],
+    ['a condition', ["If I'm the night baker at Elm Street, who are you?"]],
+    ['two thoughts', ['I have a question', 'Night baker at Elm Street']], ['two sentences', ['I am late. Night baker at Elm Street called']],
+    ['a question about it', ['I have a question about the night baker at Elm Street']],
+  ])('is not fooled by %s', (_, lines) => { expect(find([slip(), said(...lines)], [1, 2])).toEqual([]) })
+  it.each([
+    [["I don't mind, I'm the night baker at Elm Street"]], [['I work as the night baker at', 'Elm Street']], [["I’m not only the night baker at Elm Street, I also drive"]],
+    [["I've been the night baker at Elm Street for years. Not fun"]], [['As the only night baker at Elm Street, I open up']],
+  ])('still hears %j', (lines) => { expect(find([slip(), said(...lines)], [1, 2])[0]?.claim).toMatch(/same job and workplace/) })
+  it('keeps speakers apart', () => {
+    const chat = (...lines: [string, string][]) => lines.flatMap(([who, words], i) => [r(i, who), r(i, words, 'text', 120)])
+    expect(find([slip(), chat(['Person A:', 'I am'], ['Person B:', 'night baker at Elm Street'])], [1, 2])).toEqual([])
+    const two = find([slip(), chat(['Person A:', 'I am the night baker'], ['Person B:', 'I work at Elm Street'])], [1, 2])
+    expect(two.map((f) => /same (\w+) as/.exec(f.claim)?.[1])).toEqual(['job', 'workplace'])
+    expect(find([slip(), chat(['Person A:', 'I am the night baker'], ['Person B:', 'ok'], ['Person A:', 'I work at Elm Street'])], [1, 2])).toHaveLength(1)
+  })
+  describe('the Recipient', () => {
+    const named = (name: string, net: string) => [r(0, 'Name'), r(0, name, 'name', 250), r(1, 'Gross pay'), r(1, '$4,150.00', 'amount', 250), r(2, 'Net pay'), r(2, net, 'amount', 250)]
+    const judge = (pages: Region[][], hide: string[] = [], opts: { claim?: string; pick?: string[]; pdf?: boolean } = {}) => {
+      const all = joinPages(pages), id = (t: string) => all.filter((x) => x.text === t).map((x) => x.id)
+      return deviceEngine.judge(toDraft(all, new Set(hide.flatMap(id)), 'office', opts.claim ?? 'what I earn', opts.pick && new Set(opts.pick.flatMap(id)), opts.pdf, opts.pdf ? undefined : pages.map((_, i) => i + 1)))
+    }
+    it('does not take a name from another file for the owner', async () => {
+      const v = await judge([named('Maya Fernandes', '$3,320.00'), [r(0, 'Tom Reed', 'name')]], ['Maya Fernandes'])
+      expect(v.satisfied).toBe(false)
+      expect(v.needs).toHaveLength(1)
+      expect((await judge([named('Maya Fernandes', '$3,320.00'), [r(0, 'Tom Reed', 'name')]], ['Tom Reed'])).satisfied).toBe(true)
+      const rent = () => [r(0, 'Name'), r(0, 'Maya Fernandes', 'name', 250), r(1, 'Rent paid'), r(1, '$900.00', 'amount', 250)]
+      expect((await judge([rent(), [r(0, 'Tom Reed', 'name')]], ['Maya Fernandes'], { claim: 'I made a payment' })).satisfied).toBe(false)
+    })
+    it('asks which pay is meant, and accepts a choice of one or several', async () => {
+      const slips = () => [named('Maya Fernandes', '$3,320.00'), named('Maya Fernandes', '$2,980.00')]
+      expect(await judge(slips())).toMatchObject({ satisfied: false, say: expect.stringContaining('2 different pay amounts') })
+      expect((await judge(slips(), [], { pdf: true })).satisfied).toBe(false)
+      expect(await judge(slips(), [], { pick: ['$2,980.00'] })).toMatchObject({ satisfied: true, say: expect.stringContaining('$2,980.00') })
+      expect(await judge(slips(), [], { pick: ['$3,320.00', '$2,980.00'] })).toMatchObject({ satisfied: true, say: expect.stringContaining('1 more') })
+    })
+    it('is content with the same pay twice, or gross and net on one payslip', async () => {
+      expect((await judge([named('Maya Fernandes', '$3,320.00'), [r(0, 'Net pay'), r(0, '$3,320.00', 'amount', 250)]])).satisfied).toBe(true)
+      expect((await judge([named('Maya Fernandes', '$3,320.00')])).satisfied).toBe(true)
+    })
   })
   it('stays quiet when nobody speaks about themselves, or it is the same file', () => {
     expect(find([slip(), said('We need a night baker at Elm Street')], [1, 2])).toEqual([])

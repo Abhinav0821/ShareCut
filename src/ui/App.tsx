@@ -259,12 +259,26 @@ export function App() {
     move, clues: r.findings.find((f) => f.claim === move.why)?.clues ?? [],
   }))).at(-1)
   const whyRegion = why ? byId.get(why) : undefined
+  /** Counts only what goes into the copy, the same way as the list of finished files. */
+  const whatWasChecked = () => {
+    const some = (n: number, all: number, unit: string) => (n === all ? all === 2 && files ? 'Both files checked.' : `All ${files ? `${all} ` : ''}${unit}s checked.` : `${n} ${unit}${n === 1 ? '' : 's'} checked, ${all - n} left out.`)
+    if (files) {
+      const going = files.filter((_, i) => s.pages.some((p) => p.file === i && !p.skipped)).length
+      const partly = pdfs.some((p) => p.info.report.scope.count < p.info.total) || s.pages.some((p) => p.skipped && s.pages.some((o) => o.file === p.file && !o.skipped))
+      return some(going, files.length, 'file') + (partly ? ' Some of their pages aren’t included.' : '')
+    }
+    if (pdf) {
+      const { count } = pdf.report.scope, going = s.pages.filter((p) => !p.skipped).length
+      return going === count && count < pdf.total ? `${pageRange(pdf.first, pdf.first + count - 1).replace('p', 'P')} checked.` : some(going, count, 'page')
+    }
+    return 'Both screenshots checked.'
+  }
   const checkLine = saving ? (files ? 'Making your copies…' : 'Making your copy…') : s.reading ? s.stage || 'Reading what you added…' : s.asking ? 'Checking your copy…' : !s.answers ? (s.useGemini ? 'Review the visible words and ask Gemini.' : 'Choose what to show.') :
     s.check === 'failed' ? 'Read-back failed. Review the copy before sharing.' :
     !check ? 'Reading your copy back…' :
     check.leaked.length ? 'A covered value may still be visible elsewhere.' :
     check.lost.length ? 'Some evidence could not be read back.' :
-    checked ? (pdf ? `${pdf.report.scope.count < pdf.total ? pageRange(pdf.first, pdf.first + pdf.report.scope.count - 1).replace('p', 'P') : 'All pages'} checked. The evidence matches.` : files ? `${pdfs.some((p) => p.info.report.scope.count < p.info.total) ? 'The open pages of your files are' : `All ${files.length} files`} checked. The evidence matches.` : paired ? 'Both screenshots checked. The evidence matches.' : 'Read back: the evidence matches.') : 'This copy may not prove your point yet.'
+    checked ? paged || paired ? `${whatWasChecked()} The evidence matches.` : 'Read back: the evidence matches.' : 'This copy may not prove your point yet.'
 
   const selection = (
     <div className="selection-tools">

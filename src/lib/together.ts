@@ -96,37 +96,74 @@ function narrowed(visible: DraftItem[]): Finding[] {
   }]
 }
 
-const plain = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
-const MYSELF = /\b(?:i|i['’]?(?:m|ve|ll|d)|me|my|mine|myself)\b/i
+const wordsOf = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+/** Where somebody starts to say what they are or do. "I have a question" is not that. */
+const SELF = /\b(?:i\s*['’]?m|i\s+am|am\s+the\s+only|i\s+(?:only\s+|also\s+|now\s+|still\s+)?(?:work|worked|started|joined|run|manage|serve|teach|do)|i(?:['’]ve|\s+have)\s+(?:been|worked)|as\s+(?:the|a|an)|just\s+me|my\s+(?:job|role|work|shift|site|branch|team|ward|unit|office|department|position|title|school|employer))\b/gi
+const DENIED = /\b(?:not|never|no\s+longer|neither|nor|cannot|used\s+to|wish|if|would|could|might|nobody|no\s+one)\b|n['’]t\b/i
+
+/** Whether the words up to a detail say that the writer has it, in the same sentence. */
+function saysOfSelf(statement: string, detail: string[]): boolean {
+  const match = new RegExp(`(?<![\\p{L}\\p{N}])${detail.join('[^\\p{L}\\p{N}.!?;]+')}(?![\\p{L}\\p{N}])`, 'iu')
+  return statement.split(/[!?;]+|\.(?:\s|$)/).some((sentence) => {
+    const at = match.exec(sentence)
+    if (!at) return false
+    const before = sentence.slice(0, at.index)
+    const self = [...before.matchAll(SELF)].at(-1)
+    if (!self) return false
+    // Only the part of the sentence with the statement can deny it: "I don't mind, I'm the night baker" does not.
+    const part = Math.max(before.lastIndexOf(',', self.index), before.toLowerCase().lastIndexOf(' but ', self.index), 0)
+    return !DENIED.test(before.slice(part).replace(/\bnot\s+(?:only|just)\b/i, ''))
+  })
+}
+
+/** What each person in a file says, in one piece each. A wrapped line is joined, and a new speaker or thought is not. */
+function statements(visible: DraftItem[], files: readonly number[]) {
+  const out: { who: string; items: DraftItem[]; text: string; row: number; image: number }[] = []
+  let who = '', file = 0
+  for (const row of [...new Set(visible.map((i) => i.row))].sort((a, b) => a - b)) {
+    const line = visible.filter((i) => i.row === row), image = sourceOf(line[0]!)
+    if (fileOf({ files }, line[0]!) !== file) { file = fileOf({ files }, line[0]!); who = '' }
+    const named = line.length > 1 && line[0]!.text!.endsWith(':') ? line[0]! : line.every((i) => ['name', 'username'].includes(i.kind)) ? line[0]! : undefined
+    if (named) who = named.text!
+    const items = line.filter((i) => i.id !== named?.id)
+    if (!items.length) continue
+    const text = items.map((i) => i.text).join(' '), last = out.at(-1)
+    const runsOn = last && !named && last.image === image && row - last.row === 1 && !/[.!?:;]["”’)]?$/.test(last.text) &&
+      (/^[\p{Ll}(]/u.test(text) || /(?:,|\b(?:a|an|the|at|in|on|of|for|from|to|as|with|and|or|my|only))$/i.test(last.text))
+    if (runsOn) { last.items.push(...items); last.text += ` ${text}`; last.row = row }
+    // Without a named speaker, every statement may be somebody else's.
+    else out.push({ who: who ? `${file}|${who}` : `${file}#${row}`, items: [...items], text, row, image })
+  }
+  return out
+}
 
 /**
  * A document that names nobody still belongs to somebody. If a writer elsewhere in the set says the same thing about
- * themselves, whoever knows the writer now knows whose document it is.
+ * themselves, that is a possible clue to whose document it is.
  */
 function described(visible: DraftItem[], files: readonly number[]): Finding[] {
   const at = (i: DraftItem) => fileOf({ files }, i)
   return [...new Set(visible.map(at))].flatMap((file) => {
     const traits = [...traitsIn(visible.filter((i) => at(i) === file))].map(([name, items]) => {
       const label = TRAITS.find(([n]) => n === name)![1]
-      return { name, items, value: plain(items.map((i) => i.text!.replace(label, '')).join(' ')) }
-    }).filter((t) => /\p{L}{3}/u.test(t.value) && (t.value.trim().includes(' ') || t.value.trim().length > 7))
-    const others = visible.filter((i) => at(i) !== file)
-    const lines = [...new Set(others.map((i) => i.row))].map((row) => others.filter((i) => i.row === row))
-    // One sentence can run on into the next line of the same page.
-    const found = lines.flatMap((line, n) => {
-      const below = lines[n + 1]
-      const both = below && sourceOf(below[0]!) === sourceOf(line[0]!) && below[0]!.row - line[0]!.row === 1 ? [...line, ...below] : line
-      const words = (items: DraftItem[]) => items.map((i) => i.text).join(' ')
-      if (!MYSELF.test(words(line))) return []
-      return traits.flatMap((t) => plain(words(line)).includes(t.value) ? [{ t, line }] : plain(words(both)).includes(t.value) ? [{ t, line: both }] : [])
-    })
-    if (!found.length) return []
-    const names = [...new Set(found.map((f) => f.t.name))]
-    return [{
-      category: 'identity' as const, confidence: 0.85,
-      claim: `Somebody here describes themselves with the same ${names.join(' and ')} as the document. Anyone who knows them can tell whose it is.`,
-      clues: [...new Set(found.flatMap((f) => [...f.line.filter((i) => !i.text!.endsWith(':')), ...f.t.items]).map((i) => i.id))],
-    }]
+      return { name, items, value: wordsOf(items.map((i) => i.text!.replace(label, '')).join(' ')) }
+    }).filter((t) => t.value.some((w) => /\p{L}{3}/u.test(w)) && (t.value.length > 1 || t.value.join('').length > 7))
+    const people = new Map<string, { names: Set<string>; clues: Set<string> }>()
+    for (const said of statements(visible.filter((i) => at(i) !== file), files)) {
+      for (const t of traits.filter((x) => saysOfSelf(said.text, x.value))) {
+        const person = people.get(said.who) ?? { names: new Set(), clues: new Set() }
+        person.names.add(t.name)
+        // Of a long message, only the lines that carry the detail count.
+        const lines = said.items.filter((i) => wordsOf(i.text!).some((w) => t.value.includes(w)))
+        for (const i of [...lines, ...t.items]) person.clues.add(i.id)
+        people.set(said.who, person)
+      }
+    }
+    return [...people.values()].map(({ names, clues }) => ({
+      category: 'identity' as const, confidence: names.size > 1 ? 0.85 : 0.6,
+      claim: `Somebody here mentions having the same ${[...names].join(' and ')} as in the document. That may be a clue to whose it is.`,
+      clues: [...clues],
+    }))
   })
 }
 
