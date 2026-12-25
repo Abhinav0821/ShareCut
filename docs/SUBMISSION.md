@@ -8,23 +8,23 @@
 
 ## Inspiration
 
-Support asks for a screenshot. You hide your name and address, and send it. The branch name, the delivery time and "leave at the blue gate" are still there, and together they say where you live and when you're home. Or you hide too much, and support writes back asking what the problem was.
+A film club posts "The meeting moved to 7:30. I'm the only one opening up." Harmless. Its duty roster lists one opening shift at 7:30, with a badge name. Also harmless. Put them side by side and you know exactly who wrote the post.
+
+Privacy tools look for phone numbers and emails. Neither picture needs one to give someone away. And covering everything is no answer, because then nobody can see that the meeting moved.
 
 ## What it does
 
-You paste a screenshot, then say who it's for and what it should show. ShareCut hides the obvious identifiers on your device and puts the result in front of two referees. The Stranger tries to work out who you are. The Recipient checks that the copy still proves your claim. ShareCut negotiates between them and looks for the fewest cuts that satisfy both.
+You choose a screenshot, a pair, a chat or a PDF, then say who it's for and what it should show. ShareCut covers the obvious identifiers on your device and puts the result in front of two referees. **The Stranger** tries to work out who you are. **The Recipient** checks that the copy still proves your point. ShareCut negotiates between them and looks for the fewest covers that satisfy both.
 
-For a group chat, choose Keep this visible and tap the message announcing the new meetup time. The rest of the screenshot is covered. Tap a cover to preview what someone could learn if you removed it.
+**Together** is where this matters most. For the film club, ShareCut shows the two clues side by side, tests which single cover breaks the link, and confirms that the new time still stands. Rules on the device catch common patterns like duty rosters. Gemini catches ones nobody wrote a rule for: given "My flight from Lisbon lands last" and a hotel pickup list, it works out the sender's room number.
 
-Two screenshots can each look safe and still give someone away as a pair. In ShareCut Together, one says "I'm the only one opening up" and the other is a roster with a single opening shift at that time. ShareCut shows the two clues side by side, suggests the one cover that breaks the link, and checks that the new meeting time still stands.
+For a single screenshot, cover one of two matching charges and the Recipient objects at once. Switch from "official support" to "everyone online" and the order number disappears, because the public doesn't need it. In a group chat, choose Keep this visible, tap the message you need, and the rest is covered.
 
 ShareCut Text does the same for a conversation you want to post in a forum or paste into an AI assistant. Each person becomes Person A, Person B and so on, consistently, and identifying details become general. You can lock a quote so its wording can't change. If an edit turns "I might approve it" into "I approved it", ShareCut flags it before you copy.
 
-ShareCut PDF starts with a question most people never ask: did the black box work? Drawing a box over text in a PDF often leaves the words in the file, where anyone can copy them. ShareCut finds them, along with invisible text such as instructions planted for an AI reader, text cropped off the page, comments, author details, and earlier versions still stored inside. Then the referees review the pages together, and ShareCut builds a new, flat PDF with none of that in it.
+ShareCut PDF starts with a question most people never ask: did the black box work? Drawing a box over text in a PDF often leaves the words in the file, where anyone can copy them. ShareCut finds them, along with invisible text such as instructions planted for an AI reader, text cropped off the page, comments, author details, and earlier wording still stored inside. It says exactly which pages it checked and what it can't check. Then the referees review the pages together, and ShareCut builds a new, flat PDF with none of that in it.
 
 In ID & Documents mode, choose the fields you need from an Aadhaar, PAN, passport or other document image. ShareCut builds a text-only sharing copy locally and checks the selected fields before export. The original image, portrait, signature and QR code stay out of that copy.
-
-Cover one of the two charges by hand and the Recipient objects at once. Switch from "official support" to "everyone online" and the order number disappears, because the public doesn't need it.
 
 ## Who it's for
 
@@ -47,13 +47,14 @@ In our earlier benchmark on 40 synthetic screenshots, the Gemini referees hid 10
 
 ## Challenges
 
+- Not claiming too much. Our first PDF report spoke for the whole file after checking ten of its thirty pages, and missed an old account number whose digits had only been rearranged. The report now names the pages it checked, compares old wording in order, and lists what it didn't look at.
 - Deciding what to cut. A referee often names several clues when only one matters, so we test each one.
 - Not every hidden word is a leak. Scanned PDFs carry an invisible copy of their text for searching, and flagging it would bury the real problems. We compare it with what OCR reads on the page and report only what the reader can't see.
 - OCR sees letters inside solid black boxes. Our read-back check first raised false alarms, so it now looks for the original value anywhere in the picture.
 
 ## What's next
 
-More languages, better handling of faces, and a benchmark built from other people's screenshots.
+One review across everything you are about to send. A screenshot and a PDF can identify someone together, just as two screenshots can. After that: more languages, better handling of faces, and a benchmark built from other people's screenshots.
 
 ## Built with
 

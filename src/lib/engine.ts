@@ -71,9 +71,12 @@ export const geminiEngine: Engine = {
   attack: async (d, s) => {
     const { findings } = await ask<{ findings: Finding[] }>('/api/stranger', d, s)
     // A link between screenshots and a clue inside one of them are handled differently, so neither stands in for the other.
-    const said = (f: Finding) => findings.some((g) => g.category === f.category && acrossImages(f, d.items) === acrossImages(g, d.items) &&
-      g.clues.some((c) => f.clues.includes(c)))
-    return [...findings, ...localStranger(d).filter((f) => !said(f))]
+    const same = (f: Finding, g: Finding) => g.category === f.category && acrossImages(f, d.items) === acrossImages(g, d.items) && g.clues.some((c) => f.clues.includes(c))
+    const rules = localStranger(d)
+    // When both find the same link, the rule's wording stays: it says what connects the two pictures.
+    const links = rules.filter((f) => acrossImages(f, d.items))
+    const model = findings.filter((f) => !links.some((l) => same(f, l)))
+    return [...model, ...rules.filter((f) => links.includes(f) || !model.some((g) => same(f, g)))]
   },
   judge: (d, s) => ask<Verdict>('/api/recipient', d, s),
 }

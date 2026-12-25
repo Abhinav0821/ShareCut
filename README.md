@@ -4,6 +4,10 @@
 
 **Try it: https://sharecut.onrender.com** (the first load may take up to a minute while the free server wakes up)
 
+![Two screenshots that are harmless alone identify the sender together. One cover breaks the link.](docs/together.png)
+
+Each of these two screenshots looks safe. Together they show who wrote the post. ShareCut finds that link, tests which single cover breaks it, and checks that the new meeting time still stands.
+
 Paste a screenshot, say who it is for and what it should show, and get a copy that still makes your point without giving you away.
 
 **Keep this visible** lets you pick the lines to share in a chat, email, post, schedule or error report. Tap a cover to see the reason and preview the effect of restoring it locally. For an ID or document image, choose **ID & Documents** on the home screen.
@@ -14,7 +18,9 @@ In document mode, the browser reads text, checks for QR codes and barcodes, and 
 
 Choose **ShareCut Together** to open two screenshots, or use **Add another screenshot** in the editor. **Try a pair** demonstrates a club announcement and a volunteer roster. A lone opening shift and the same time can connect a speaker to a roster entry even after their phone number is covered.
 
-Both screenshots use one audience and one claim. **Review link** shows the relevant parts side by side. Preview a proposed cover, apply it or leave the images as they are. ShareCut tests possible covers against the visible clues and protects evidence cited by the Recipient. Undo restores the previous edit. **Copy both** and **Save both** produce one PNG with the first screenshot above the second.
+Both screenshots use one audience and one claim. **Review link** shows the relevant parts side by side. Preview a proposed cover, apply it or leave the images as they are. ShareCut tests possible covers against the visible clues and protects evidence cited by the Recipient. Undo restores the previous edit. For a link the device rules do not know, open [trip-chat.png](docs/demo/trip-chat.png) and [hotel-pickups.png](docs/demo/hotel-pickups.png). The rules find nothing. Gemini usually works out the sender's room number, and one cover breaks the link.
+
+**Copy both** and **Save both** produce one PNG with the first screenshot above the second.
 
 The local rules check matching solo shifts and repeated references. One payment that appears on both a receipt and a statement does not count as a double charge. Gemini can reason about other connections after you review the visible words for each image. OCR and export checks run on-device. Check the result yourself, especially when dates, names or small text are unclear. ID documents use their separate local workflow.
 
@@ -39,14 +45,14 @@ Choose **ShareCut PDF**, or drop a PDF on the home page. **Try a PDF** opens a p
 - words under a box, a picture or a printed label, and scans with a shape drawn on top
 - text in the colour of the page, including instructions written for an AI that reads the file
 - text outside the edge of a cropped page
-- an earlier version of the file left inside it
+- wording from an earlier version left inside the file, compared in order, so a rearranged account number or two swapped amounts still show up
 - comments, hidden form fields, attached files, links, and details such as the author
 
 The unseen search text of an ordinary scan is recognised and not reported.
 
 **Then it makes a clean copy.** Pick who it is for, such as a landlord or bank, and what it should show. The referees read all pages together, so a job title on page 1 and a workplace on page 2 count as one clue. Covering a detail covers it on every page, and pages can be left out. **Save PDF** builds a new file with one flat picture per page, then opens that file to confirm that it has no text, comments or author.
 
-A password is used once, on the device. Long files are checked ten pages at a time. The copy has no selectable text, and a digital signature does not survive.
+A password is used once, on the device. Long files are checked ten pages at a time, and the report names the pages it checked and the ones it did not. The copy has no selectable text, and a digital signature does not survive.
 
 On Android, an installed ShareCut also appears in the share menu for pictures, PDFs and text. Browsers on iPhone do not support that.
 
@@ -137,7 +143,7 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 - A clean result means *our* Stranger found nothing. It is not a guarantee.
 - OCR is English only and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
 - ShareCut Text reads English. Its meaning check knows common function words and will miss sarcasm, idiom and subtle shifts, so read the result once. Nicknames and unusual names may need a tap.
-- The PDF check compares pictures of the page, so very unusual files can fool it. It does not look for scripts, and it checks only the pages you open.
+- The PDF check compares pictures of the page, so very unusual files can fool it. It does not look for scripts, and it checks only the pages you open. Up to three earlier versions are compared, by their text and not their pictures.
 - Gemini checks up to 600 pieces of text at once. For a longer PDF, leave out the pages you don't need or use the on-device rules.
 - Faces and photos are covered as whole areas when detected, and grey images can be missed.
 - With a claim in your own words, the on-device Recipient can only match keywords.

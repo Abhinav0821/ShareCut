@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { MAX_PAGES } from '../lib/pdf/open.ts'
-import { summary, type PdfReport } from '../lib/pdf/report.ts'
+import { coverage, pageRange, summary, type PdfReport } from '../lib/pdf/report.ts'
 import type { PdfQuestion } from './useShareCut.ts'
 
 /** What the file says beyond its pages. Everything in here stays on the device. */
-export function PdfFindings({ report, first, open, onOpen, onClose }: {
-  report: PdfReport; first: number; open: boolean; onOpen: () => void; onClose: () => void
+export function PdfFindings({ report, open, onOpen, onClose }: {
+  report: PdfReport; open: boolean; onOpen: () => void; onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const groups = summary(report)
-  const { about, links } = report
+  const { about, links, scope: { first } } = report
+  const { partial, clear, checked, notes } = coverage(report)
   useEffect(() => { if (open) dialog.current?.showModal(); else dialog.current?.close() }, [open])
   return (
     <>
@@ -17,14 +18,15 @@ export function PdfFindings({ report, first, open, onOpen, onClose }: {
         <div className="link-alert file-alert">
           <strong>This file says more than it shows</strong>
           <button onClick={onOpen}>{groups.map((g) => g.title).slice(0, 3).join('. ')}{groups.length > 3 ? `, and ${groups.length - 3} more` : ''}. <b>See what’s inside</b></button>
+          {partial && <p>{checked} {notes[0]}</p>}
         </div>
       ) : (
-        <p className="file-clear">I found no hidden text, comments or earlier versions in this file.
-          {(about.length > 0 || links.length > 0) && <> <button onClick={onOpen}>See its details</button></>}</p>
+        <p className="file-clear">{clear} <button onClick={onOpen}>See what I checked</button></p>
       )}
       <dialog ref={dialog} className="inside" aria-labelledby="inside-title" onClose={onClose}>
         <h2 id="inside-title">Inside your PDF</h2>
-        <p>{groups.length ? 'Anyone who gets this file can read these. ' : ''}None of it goes into your ShareCut copy, and none of it is sent to Gemini.</p>
+        {(groups.length > 0 || about.length > 0 || links.length > 0) &&
+          <p>Anyone who gets this file can read these. None of it goes into your ShareCut copy, and none of it is sent to Gemini.</p>}
         {groups.map((g) => (
           <section key={g.title}>
             <h3>{g.title}</h3>
@@ -44,6 +46,10 @@ export function PdfFindings({ report, first, open, onOpen, onClose }: {
           <ul>{links.slice(0, 8).map((l) => <li key={l}><q>{l}</q></li>)}</ul>
           {links.length > 8 && <p>And {links.length - 8} more.</p>}
         </section>}
+        <section>
+          <h3>What I checked</h3>
+          <p>{[checked, ...notes].join(' ')}</p>
+        </section>
         <form method="dialog"><button className="primary">Got it</button></form>
       </dialog>
     </>
@@ -93,7 +99,7 @@ export function PdfPrompt({ question, onAnswer, onCancel }: {
       </> : <>
         <label htmlFor="pdf-first">This PDF has {pages} pages. ShareCut checks {MAX_PAGES} at a time. Which page should it start on?</label>
         <input id="pdf-first" type="number" inputMode="numeric" min={1} max={pages} autoFocus value={first} onChange={(e) => setFirst(e.target.value)} />
-        <p>That covers {start === pages ? `page ${start}` : `pages ${start} to ${Math.min(pages, start + MAX_PAGES - 1)}`}. The copy will have only those pages.</p>
+        <p>That covers {pageRange(start, Math.min(pages, start + MAX_PAGES - 1))}. The copy will have only those pages.</p>
       </>}
       <div>
         <button type="button" className="quiet" onClick={onCancel}>Cancel</button>

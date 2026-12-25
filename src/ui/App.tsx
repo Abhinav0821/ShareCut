@@ -11,6 +11,7 @@ import { TogetherReview } from './TogetherReview.tsx'
 import { acrossImages, sourceOf } from '../lib/together.ts'
 import { copyIsClean } from '../lib/pdf/open.ts'
 import { writePictures, type FlatPage } from '../lib/pdf/file.ts'
+import { pageRange } from '../lib/pdf/report.ts'
 import { PageStrip, PdfFindings, PdfPrompt } from './PdfPanel.tsx'
 import { takeShared } from '../lib/shared.ts'
 import { TextEditor } from './TextEditor.tsx'
@@ -219,7 +220,7 @@ export function App() {
     !check ? 'Reading your copy back…' :
     check.leaked.length ? 'A covered value may still be visible elsewhere.' :
     check.lost.length ? 'Some evidence could not be read back.' :
-    checked ? (pdf ? 'All pages checked. The evidence matches.' : paired ? 'Both screenshots checked. The evidence matches.' : 'Read back: the evidence matches.') : 'This copy may not prove your point yet.'
+    checked ? (pdf ? `${pdf.report.scope.count < pdf.total ? pageRange(pdf.first, pdf.first + pdf.report.scope.count - 1).replace('p', 'P') : 'All pages'} checked. The evidence matches.` : paired ? 'Both screenshots checked. The evidence matches.' : 'Read back: the evidence matches.') : 'This copy may not prove your point yet.'
 
   const selection = (
     <div className="selection-tools">
@@ -274,7 +275,7 @@ export function App() {
         </section>
 
         <section className="middle" aria-label={pdf ? 'Your PDF' : paired ? 'Both screenshots' : 'Your screenshot'}>
-          {pdf && <PdfFindings report={pdf.report} first={pdf.first} open={inside} onOpen={() => setInside(true)} onClose={() => setInside(false)} />}
+          {pdf && <PdfFindings report={pdf.report} open={inside} onOpen={() => setInside(true)} onClose={() => setInside(false)} />}
           {!pdf && <div className="pair-controls">
             {paired ? <button disabled={s.asking || s.reading} onClick={s.removeSecond}>Remove second screenshot</button> :
               <button disabled={s.asking || s.reading} onClick={() => secondFile.current?.click()}>

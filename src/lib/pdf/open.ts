@@ -2,11 +2,14 @@ import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'pdfjs-dist/types/
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { type Box, type Segment, type Word } from '../model.ts'
 import { layout, readImage } from '../ocr.ts'
-import { earlierVersions, onlyBefore } from './file.ts'
-import { gather, inspectField, type Leak, type PdfReport } from './report.ts'
+import { onlyBefore, versionEnds } from './file.ts'
+import { gather, inspectField, type Leak, type PdfReport, type Scope } from './report.ts'
 import { offPage, sift, turnFor, underCovers, wordsOf, type Pixels, type TextRun } from './words.ts'
 
 export const MAX_PAGES = 10
+/** How far back, and how many pages, earlier versions are compared. */
+const MAX_VERSIONS = 3
+const MAX_COMPARED = 200
 const MAX_BYTES = 60 * 1024 * 1024
 
 /** The file needs a password, or the last one was wrong. */
@@ -177,7 +180,7 @@ async function readUnder(bare: HTMLCanvasElement, covers: Box[]): Promise<{ text
 
 const linesOf = async (doc: PDFDocumentProxy) => {
   const lines: string[] = []
-  for (let n = 1; n <= Math.min(doc.numPages, 40); n++) {
+  for (let n = 1; n <= Math.min(doc.numPages, MAX_COMPARED); n++) {
     let line = ''
     for (const i of (await (await doc.getPage(n)).getTextContent()).items) if ('str' in i) { line += i.str; if (i.hasEOL) { lines.push(line); line = '' } }
     lines.push(line)
@@ -202,19 +205,20 @@ async function readFileDetails(doc: PDFDocumentProxy, bytes: Uint8Array<ArrayBuf
   const files = await doc.getAttachments().catch(() => null)
   for (const [name, file] of files ?? []) leaks.push({ how: 'file', text: file.filename || name })
 
-  const versions = earlierVersions(bytes)
-  if (versions.length) {
+  const ends = versionEnds(bytes)
+  const versions: Scope['versions'] = { compared: 0, unread: 0, skipped: Math.max(0, ends.length - MAX_VERSIONS) }
+  if (ends.length) {
     const now = await linesOf(doc), said = new Set<string>()
-    for (const version of versions) {
-      // A piece of a file that does not open on its own was never an earlier version.
-      const old = await load(version, password).catch(() => undefined)
-      if (!old) continue
-      const lines = await linesOf(old).catch(() => [])
-      void old.loadingTask.destroy()
+    for (const end of ends.slice(0, MAX_VERSIONS)) {
+      const old = await load(bytes.subarray(0, end), password).catch(() => undefined)
+      const lines = old && await linesOf(old).catch(() => undefined)
+      void old?.loadingTask.destroy()
+      if (!lines) { versions.unread++; continue }
+      versions.compared++
       for (const text of onlyBefore(lines, now)) if (!said.has(text)) { said.add(text); leaks.push({ how: 'earlier', text: text.slice(0, 300) }) }
     }
   }
-  return { about, leaks }
+  return { about, leaks, versions }
 }
 
 export async function openPdf(file: Blob, opts: { password?: string; first?: number }, progress: (n: number, page: number, of: number) => void, wanted: () => boolean): Promise<OpenedPdf> {
@@ -226,14 +230,14 @@ export async function openPdf(file: Blob, opts: { password?: string; first?: num
     if (total > MAX_PAGES && !opts.first) throw new LongPdf(total)
     const first = Math.min(Math.max(1, Math.floor(opts.first ?? 1)), total)
     const count = Math.min(MAX_PAGES, total - first + 1)
-    const { about, leaks } = await readFileDetails(doc, bytes, opts.password)
+    const { about, leaks, versions } = await readFileDetails(doc, bytes, opts.password)
     const pages: PdfPage[] = [], links: string[] = []
     for (let i = 0; i < count && wanted(); i++) {
       progress(i / count, i + 1, count)
       const got = await readPage(doc, first + i, i + 1, count, (n) => progress((i + n) / count, i + 1, count))
       pages.push(got.page); leaks.push(...got.leaks); links.push(...got.links)
     }
-    return { pages, first, total, report: { leaks, about, links: [...new Set(links)] } }
+    return { pages, first, total, report: { leaks, about, links: [...new Set(links)], scope: { first, count: pages.length, total, versions, comparedPages: MAX_COMPARED } } }
   } finally { void doc.loadingTask.destroy() }
 }
 

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { deviceEngine, approvedEngine } from '../src/lib/engine.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { deviceEngine, approvedEngine, geminiEngine } from '../src/lib/engine.ts'
 import { guessClaim } from '../src/lib/claims.ts'
 import { firstPass, toDraft, type Region } from '../src/lib/model.ts'
 import { negotiate, suggestCovers } from '../src/lib/negotiate.ts'
@@ -25,6 +25,20 @@ const review = (regions: Region[], opts = {}) => negotiate({
 })
 
 describe('ShareCut Together', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('explains a link once when both engines find it, and keeps links only the model sees', async () => {
+    const draft = toDraft(pair, new Set(['s3']), 'public', 'the meeting time changed')
+    const answer = (findings: object[]) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ findings }), { headers: { 'content-type': 'application/json' } }))
+    const [rule] = await deviceEngine.attack(draft)
+    const model = { category: 'identity', confidence: 0.9, claim: 'Their badge is Blue Fox.', clues: rule!.clues }
+    answer([model])
+    expect((await geminiEngine.attack(draft)).map((f) => f.claim)).toEqual([rule!.claim])
+    const other = { ...model, category: 'home', claim: 'They live nearby.' }
+    answer([other])
+    expect((await geminiEngine.attack(draft)).map((f) => f.claim)).toEqual([other.claim, rule!.claim])
+  })
+
   it('keeps coordinates local but assigns distinct IDs and rows', () => {
     expect(new Set(pair.map((r) => r.id)).size).toBe(pair.length)
     expect(pair[3]!.box).toEqual(roster[0]!.box)

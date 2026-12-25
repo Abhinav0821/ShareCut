@@ -6,13 +6,14 @@ import { markBalances } from '../src/lib/detect.ts'
 import { approvedEngine, deviceEngine } from '../src/lib/engine.ts'
 import { firstPass, toDraft, type Region, type Word } from '../src/lib/model.ts'
 import { negotiate } from '../src/lib/negotiate.ts'
-import { assemble, earlierVersions, onlyBefore, writePictures } from '../src/lib/pdf/file.ts'
-import { gather, inspectField, summary } from '../src/lib/pdf/report.ts'
+import { assemble, onlyBefore, versionEnds, writePictures } from '../src/lib/pdf/file.ts'
+import { coverage, gather, inspectField, summary, type Scope } from '../src/lib/pdf/report.ts'
 import { samplePdf } from '../src/lib/pdf/sample.ts'
 import { alike, offPage, sift, turnFor, underCovers, wordsOf, type FileWord, type Pixels, type TextRun } from '../src/lib/pdf/words.ts'
 import { compareExport } from '../src/lib/render.ts'
 import { acrossImages, joinPages, sourceOf } from '../src/lib/together.ts'
 
+const whole: Scope = { first: 1, count: 2, total: 2, versions: { compared: 0, unread: 0, skipped: 0 }, comparedPages: 200 }
 const VIEW = [1, 0, 0, -1, 0, 200] // a 200-point page, one pixel per point, y pointing down
 const run = (str: string, x: number, y: number, more: Partial<TextRun> = {}): TextRun =>
   ({ str, transform: [10, 0, 0, 10, x, 200 - y], width: str.length * 5, fontName: 'f', hasEOL: true, ...more })
@@ -69,7 +70,7 @@ describe('PDF: what the file has and what the page shows', () => {
     const { visible, hidden } = sift(runs, shown, blank, [])
     expect(visible).toEqual([])
     expect(hidden.map((h) => h.how)).toEqual(['overlap', 'overlap'])
-    const report = summary({ leaks: gather(hidden, 1), about: [], links: [] })
+    const report = summary({ leaks: gather(hidden, 1), about: [], links: [], scope: whole })
     expect(report[0]?.title).toBe('Overlapping words')
     expect(report[0]?.leaks.map((l) => l.text)).toContain('SECRET')
     expect(sift(runs, shown, blank, [read(runs[0]!)]).visible.map((w) => w.text)).toEqual(['PUBLIC'])
@@ -147,8 +148,8 @@ describe('PDF: the report', () => {
   it('keeps one line as one cover, and says nothing about a clean file', () => {
     const leaks = gather([...at('4417', 1, 'picture'), ...at('2203', 1, 'box')], 2)
     expect(leaks).toHaveLength(1)
-    expect(summary({ leaks, about: [], links: [] })[0]!.title).toBe('A cover that hides nothing')
-    expect(summary({ leaks: [], about: [['Author', 'Rosa']], links: [] })).toEqual([])
+    expect(summary({ leaks, about: [], links: [], scope: whole })[0]!.title).toBe('A cover that hides nothing')
+    expect(summary({ leaks: [], about: [['Author', 'Rosa']], links: [], scope: whole })).toEqual([])
   })
 })
 
@@ -178,10 +179,54 @@ describe('PDF: files', () => {
   it('recovers an earlier version from inside a file', () => {
     const first = assemble(['<</Type/Catalog>>'])
     const second = new Uint8Array([...first, ...new Uint8Array(300).fill(32), ...new TextEncoder().encode('%%EOF')])
-    expect(earlierVersions(second)).toHaveLength(1)
-    expect(new TextDecoder('latin1').decode(earlierVersions(second)[0])).toMatch(/%%EOF$/)
-    expect(earlierVersions(first)).toEqual([])
+    expect(versionEnds(second)).toEqual([first.length - 1])
+    expect(versionEnds(first)).toEqual([])
+    // A file arranged for the web has a mark near the front that is not a version.
+    const web = new Uint8Array([...new TextEncoder().encode('%PDF-1.4 <</Linearized 1>> %%EOF'), ...new Uint8Array(300).fill(32), ...new TextEncoder().encode('%%EOF')])
+    expect(versionEnds(web)).toEqual([])
+  })
+
+  it('compares earlier versions in reading order', () => {
     expect(onlyBefore(['Holder: Maya', 'Net  pay', 'Net  pay'], ['Holder:', 'net pay'])).toEqual(['Holder: Maya'])
+    // The same groups, the same digits, or the same amounts in other rows: none of these may disappear.
+    expect(onlyBefore(['Account 4417 2203 9915'], ['Account 9915 2203 4417'])).toEqual(['Account 4417 2203 9915'])
+    expect(onlyBefore(['PIN 1 2 3 4'], ['PIN 4 3 2 1'])).toEqual(['PIN 1 2 3 4'])
+    expect(onlyBefore(['Maya', '$900', 'Omar', '$500'], ['Maya', '$500', 'Omar', '$900']).length).toBeGreaterThan(0)
+    expect(onlyBefore(['Maya $900', 'Omar $500'], ['Maya $500', 'Omar $900'])).toEqual(['Maya $900', 'Omar $500'])
+    expect(onlyBefore(['Paid to Maya Rao'], ['Paid to', 'Signed by Maya Rao'])).toEqual(['Paid to Maya Rao'])
+    expect(onlyBefore(['Fee $1.50'], ['Fee $150'])).toEqual(['Fee $1.50'])
+    expect(onlyBefore(['Ref 441'], ['Ref 14417'])).toEqual(['Ref 441'])
+  })
+
+  it('does not mistake new line breaks, additions or a moved passage for lost wording', () => {
+    const old = ['The rent is $900', 'and it is due monthly.', 'Call the office first.', 'Thank you.']
+    expect(onlyBefore(old, ['The rent is', '$900 and it is due', 'monthly. Call the office first. Thank you.'])).toEqual([])
+    expect(onlyBefore(old, ['A new title', old[0]!, 'something added', ...old.slice(1), 'The end'])).toEqual([])
+    expect(onlyBefore(['Fern andes', 'Total'], ['Fernandes Total'])).toEqual([])
+    expect(onlyBefore(old, [old[2]!, old[3]!, old[0]!, old[1]!]).length).toBeLessThanOrEqual(1)
+    expect(onlyBefore([], ['x'])).toEqual([])
+    expect(onlyBefore(['x'], [])).toEqual(['x'])
+  })
+
+  it('stays quick on a long file that was rewritten', () => {
+    const text = (seed: number) => Array.from({ length: 4000 }, (_, i) => `line ${(i * seed) % 7919} has ${(i * seed * 31) % 9973} words`)
+    const start = performance.now()
+    expect(onlyBefore(text(7), text(11)).length).toBeGreaterThan(1000)
+    expect(onlyBefore(text(7), text(7))).toEqual([])
+    expect(performance.now() - start).toBeLessThan(4000)
+  })
+
+  it('claims only what it checked', () => {
+    const say = (scope: Partial<Scope>, leaks: Parameters<typeof coverage>[0]['leaks'] = []) => coverage({ leaks, about: [], links: [], scope: { ...whole, ...scope } })
+    expect(say({})).toMatchObject({ partial: false, checked: 'I checked all 2 pages.', clear: 'I found no hidden text or comments in this file.' })
+    const middle = say({ first: 11, count: 10, total: 34 })
+    expect(middle).toMatchObject({ partial: true, checked: 'I checked pages 11 to 20 of 34.', clear: 'I found no hidden text or comments on pages 11 to 20. The other 24 pages weren’t checked.' })
+    expect(middle.notes[0]).toBe('Pages 1 to 10 and pages 21 to 34 were not checked for hidden text or comments.')
+    expect(say({ count: 10, total: 11 }).notes[0]).toBe('Page 11 was not checked for hidden text or comments.')
+    const kept = say({ versions: { compared: 1, unread: 0, skipped: 2 } })
+    expect(kept.clear).toContain('still holds an earlier version')
+    expect(kept.notes.join(' ')).toMatch(/didn’t compare pictures.*2 older versions/)
+    expect(say({ versions: { compared: 0, unread: 1, skipped: 0 } }).clear).toContain('may hold')
   })
 })
 

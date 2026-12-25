@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { SAMPLES, type Sample } from '../lib/samples.ts'
 import { TEXT_SAMPLE } from '../lib/text/sample.ts'
 import { Recipient, Stranger } from './Faces.tsx'
-import { Receipt } from './Receipt.tsx'
+import { PairDemo } from './PairDemo.tsx'
 
 /** A real miniature of the sample, drawn from the same source the app will read. */
 function Thumb({ sample }: { sample: Sample }) {
@@ -44,7 +44,7 @@ export function Landing({ onFile, onPair, onSample, onText, busy, progress, stag
         <div className="intro"><Stranger mood={busy ? 'busy' : 'idle'} /><p><b>The Stranger</b> tries to work out who you are from what’s left.</p></div>
       </section>
       <section className="dropsheet" aria-busy={busy}>
-        <Receipt />
+        {!busy && !prompt && <PairDemo onTry={() => onSample('together')} />}
         {busy ? (
           <div className="reading" role="status">
             <p>Reading yours, right here on your device</p>

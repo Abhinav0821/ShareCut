@@ -13,7 +13,42 @@ export interface Leak {
   /** Written for an AI that reads the file, not for a person. */
   command?: boolean
 }
-export interface PdfReport { leaks: Leak[]; about: [label: string, value: string][]; links: string[] }
+export interface PdfReport { leaks: Leak[]; about: [label: string, value: string][]; links: string[]; scope: Scope }
+
+/** What was really looked at, so that the report never claims more. */
+export interface Scope {
+  first: number; count: number; total: number
+  /** Earlier versions: opened and compared, found but unreadable, and older ones that were not opened. */
+  versions: { compared: number; unread: number; skipped: number }
+  /** Pages at the start of each version whose text was compared. */
+  comparedPages: number
+}
+
+/** "page 3" or "pages 1 to 10". */
+export const pageRange = (from: number, to: number) => (from === to ? `page ${from}` : `pages ${from} to ${to}`)
+
+/** The result in one sentence or two, and the details of what was checked and what was not. */
+export function coverage({ leaks, scope }: PdfReport): { partial: boolean; clear: string; checked: string; notes: string[] } {
+  const { first, count, total, versions } = scope
+  const last = first + count - 1, partial = count < total
+  const range = pageRange(first, last)
+  const rest = [...(first > 1 ? [pageRange(1, first - 1)] : []), ...(last < total ? [pageRange(last + 1, total)] : [])].join(' and ')
+  const olds = versions.compared + versions.unread + versions.skipped
+  const notes: string[] = []
+  if (partial) notes.push(`${rest[0]!.toUpperCase()}${rest.slice(1)} were not checked for hidden text or comments.`.replace(/^(Page \d+) were/, '$1 was'))
+  if (versions.compared && !leaks.some((l) => l.how === 'earlier')) notes.push(`${versions.compared === 1 ? 'An earlier version is' : `${versions.compared} earlier versions are`} still inside the file. The text matches the current pages. I didn’t compare pictures.`)
+  else if (versions.compared) notes.push('I compared the text of earlier versions, but not their pictures.')
+  if (versions.unread) notes.push(`${versions.unread === 1 ? 'What may be an earlier version' : `${versions.unread} possible earlier versions`} couldn’t be opened.`)
+  if (versions.skipped) notes.push(`The file may hold ${versions.skipped} older ${versions.skipped === 1 ? 'version' : 'versions'} that I didn’t open.`)
+  if (versions.compared && total > scope.comparedPages) notes.push(`Versions were compared up to page ${scope.comparedPages}.`)
+  if (!olds) notes.push('I found no earlier version of the file inside it.')
+  notes.push('I don’t look for scripts.')
+  return {
+    partial, notes,
+    checked: partial ? `I checked ${range} of ${total}.` : total === 1 ? 'I checked the only page.' : `I checked all ${total} pages.`,
+    clear: `I found no hidden text or comments ${partial ? `on ${range}. The other ${total - count === 1 ? 'page wasn’t' : `${total - count} pages weren’t`} checked.` : 'in this file.'}${versions.compared ? ' It still holds an earlier version.' : olds ? ' It may hold an earlier version.' : ''}`,
+  }
+}
 
 /** A widget can store a value even when its appearance is empty or outside the page. */
 export function inspectField(
