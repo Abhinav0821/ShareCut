@@ -1,4 +1,4 @@
-import { EMAIL, SECRET, hasFullCard } from '../../../shared/patterns.ts'
+import { EMAIL, UPI, SECRET, hasFullCard } from '../../../shared/patterns.ts'
 import { FIRST_NAMES } from '../detect.ts'
 import type { Message } from './parse.ts'
 
@@ -57,6 +57,7 @@ const PATTERNS: Pattern[] = [
   { kind: 'secret', noun: 'ID number', re: /\b[A-Z]{5}\d{4}[A-Z]\b/ },
   { kind: 'secret', noun: 'ID number', re: /\b(?:passport|licen[cs]e|national insurance|social security|ssn|aadhaar|identity)\s*(?:no\.?|number|card|id|#)?\s*(?::|\bis\b)?\s*(?<v>(?=[A-Z\d -]*\d{3})[A-Z\d](?:[ -]?[A-Z\d]){5,14})\b/i },
   { kind: 'contact', noun: 'email', re: EMAIL },
+  { kind: 'account', noun: 'payment address', re: UPI },
   { kind: 'link', noun: 'link', re: /\bhttps?:\/\/\S+|\bwww\.\S+/i },
   { kind: 'username', noun: 'path', re: /(?:\/Users\/|\/home\/|C:\\Users\\)[^\s/\\]+\S*/i },
   { kind: 'username', noun: 'handle', re: /(?<![\w@])@[\p{L}\d][\w.]{2,}/iu },

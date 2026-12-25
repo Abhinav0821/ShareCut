@@ -1,4 +1,6 @@
 import type { DraftItem, Finding } from '../../shared/types.ts'
+import { everyday } from './common.ts'
+import { FIRST_NAMES } from './detect.ts'
 import type { Region } from './model.ts'
 import { clockValue, dayOf, sameDay, sameClock } from './when.ts'
 
@@ -229,5 +231,32 @@ export function linkedFindings(visible: DraftItem[], pdf = false, files?: readon
       })
     } else if (!other) refs.set(key, item)
   }
-  return findings
+  return findings.some((f) => acrossImages(f, visible)) ? findings : [...findings, ...sameTopic(visible, files)]
+}
+
+/** Two chats that share several unusual words, such as a course code and its topics, are likely about the same thing. */
+function sameTopic(visible: DraftItem[], files?: readonly number[]): Finding[] {
+  const talk = new Map<number, Map<string, string[]>>()
+  for (const image of new Set(visible.map(sourceOf))) {
+    const here = visible.filter((i) => sourceOf(i) === image)
+    // Bills from any two shops share their words.
+    if (here.filter((i) => i.kind === 'amount').length > 2) continue
+    const words = new Map<string, string[]>()
+    for (const i of here) if (i.kind === 'text') for (const w of wordsOf(i.text!)) {
+      const code = /^\p{L}{2,5}\d{2,4}\p{L}?$/u.test(w)
+      if (code || (/^\p{L}{4,}$/u.test(w) && !everyday(w) && !FIRST_NAMES.has(w))) words.set(w, [...(words.get(w) ?? []), i.id])
+    }
+    talk.set(image, words)
+  }
+  const images = [...talk.keys()]
+  return images.flatMap((a, n) => images.slice(n + 1).flatMap((b): Finding[] => {
+    if (fileOf({ files }, { image: a }) === fileOf({ files }, { image: b })) return []
+    const shared = [...talk.get(a)!.keys()].filter((w) => talk.get(b)!.has(w))
+    if (shared.reduce((sum, w) => sum + (/\d/.test(w) ? 2 : 1), 0) < 3) return []
+    return [{
+      category: 'identity', confidence: 0.6,
+      claim: `Both mention ${shared.slice(0, 3).map((w) => `“${w}”`).join(', ').replace(/, ([^,]*)$/, ' and $1')}, so they may come from the same person.`,
+      clues: [...new Set(shared.flatMap((w) => [...talk.get(a)!.get(w)!, ...talk.get(b)!.get(w)!]))],
+    }]
+  }))
 }

@@ -3,7 +3,8 @@ import { deviceEngine, approvedEngine, geminiEngine } from '../src/lib/engine.ts
 import { guessClaim } from '../src/lib/claims.ts'
 import { firstPass, toDraft, type Region } from '../src/lib/model.ts'
 import { negotiate, suggestCovers } from '../src/lib/negotiate.ts'
-import { acrossImages, joinRegions, sourceOf } from '../src/lib/together.ts'
+import type { DraftItem } from '../shared/types.ts'
+import { acrossImages, joinRegions, linkedFindings, sourceOf } from '../src/lib/together.ts'
 import { compareExport } from '../src/lib/render.ts'
 import { effective } from '../src/ui/useShareCut.ts'
 
@@ -192,4 +193,15 @@ describe('ShareCut Together', () => {
     expect(() => engine.attack({ ...draft, items: draft.items.map((i) => ({ ...i, image: 1 })) })).toThrow(/Review/)
     expect(() => engine.attack(toDraft(regions, new Set(), 'public', draft.claim))).toThrow(/Review/)
   })
+})
+
+describe('two chats about the same thing', () => {
+  const chat = (image: number, ...lines: string[]): DraftItem[] => lines.map((text, i) => ({ id: `c${image}${i}`, image, row: image * 100 + i, kind: 'text', text }))
+  it('are linked by several unusual words', () => {
+    const [link] = linkedFindings([...chat(1, 'the thermodynamics elective', 'is it CHE214'), ...chat(2, 'CHE214 is easier', 'thermodynamics was hard')])
+    expect(link?.claim).toContain('CHE214'.toLowerCase())
+    expect(link?.clues).toHaveLength(4)
+  })
+  it('are not linked by everyday words', () =>
+    expect(linkedFindings([...chat(1, 'are you coming to dinner tomorrow', 'sorry running late'), ...chat(2, 'dinner was great', 'sorry about tomorrow')])).toEqual([]))
 })

@@ -198,6 +198,32 @@ describe('evidence and privacy regressions', () => {
     expect(toDraft(regions, mask, 'public', 'what was said').items[0]?.text).toBeNull()
   })
 
+  it('distinguishes a VID from Aadhaar and rejects incomplete or ambiguous fields', async () => {
+    const { documentFields } = await import('../src/lib/documents.ts')
+    const fields = documentFields(screen('1234 5678 9012', '1234 5678 9012', 'VID: 1234 5678 9012 3456', 'Name: XXXX', '1111 2222 3333 4444'), 'Aadhaar')
+    expect(fields.map((f) => f.text)).toEqual(['Aadhaar ending in 9012', 'VID ending in 3456'])
+    expect(documentFields(screen('XXXX XXXX 4821'), 'Aadhaar')[0]?.text).toBe('Aadhaar ending in 4821')
+  })
+
+  it('notices a misread digit by the check digit', async () => {
+    const { digitsAddUp, documentFields } = await import('../src/lib/documents.ts')
+    // The textbook example: 236 has the check digit 3.
+    expect([digitsAddUp('2363'), digitsAddUp('2364'), digitsAddUp('2633')]).toEqual([true, false, false])
+    const ends = [...'0123456789'].filter((d) => digitsAddUp('12345678901' + d))
+    expect(ends).toHaveLength(1)
+    const label = (n: string) => documentFields(screen(n), 'Aadhaar')[0]!.label
+    expect(label('1234 5678 901' + ends[0])).toBe('Last four digits')
+    expect(label('1234 5678 901' + (Number(ends[0]) + 1) % 10)).toContain('Check them')
+  })
+
+  it('never offers a misread or unlabelled number as text', async () => {
+    const { documentFields } = await import('../src/lib/documents.ts')
+    const of = (...rows: string[]) => documentFields(screen(...rows), 'Aadhaar').map((f) => f.text)
+    expect(of('1234 5678 901Z', 'I234 S678 9OI2', '1234 5678 90', '1111 2222 3333 4444', 'DL-0420110012345', 'Aadhaar No 1234 5678 901Z')).toEqual([])
+    expect(of('Aadhaar No. 1234 5678 9012 VID: 1234 5678 9012 3456')).toEqual(['Aadhaar ending in 9012', 'VID ending in 3456'])
+    expect(of('Mobile: 9000012345', 'DOB: 01/01/1990', '12 Rose Court, Pune 411001')).toEqual(['Mobile ending in 2345', 'DOB: 01/01/1990', '12 Rose Court, Pune 411001'])
+  })
+
   it('offers only a partial ID and omits machine-readable lines', async () => {
     const { documentFields } = await import('../src/lib/documents.ts')
     const fields = documentFields(screen('1234 5678 9012', 'P<UTOEXAMPLE<<NAME<<<<<<'), 'Aadhaar')

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Audience, Finding } from '../../shared/types.ts'
-import { CLAIMS } from '../lib/claims.ts'
+import { CLAIMS, leftOut } from '../lib/claims.ts'
 import { KIND_LABEL, toDraft, type Region } from '../lib/model.ts'
 import { pad, renderShared, stackPictures, toBlob, toJpeg } from '../lib/render.ts'
 import { Recipient, Stranger, type Mood } from './Faces.tsx'
@@ -17,6 +17,7 @@ import { PageStrip, PdfFindings, PdfPrompt } from './PdfPanel.tsx'
 import { chatText } from '../lib/chat.ts'
 import { fileLabel, fileNumbers, isChat, saveName, startOf } from '../lib/fileset.ts'
 import { AddFiles, SaveFiles, type Ready } from './SetPanel.tsx'
+import { sameWallpaper } from '../lib/wallpaper.ts'
 import { takeShared } from '../lib/shared.ts'
 import { TextEditor } from './TextEditor.tsx'
 import { OWN_WORDS, useShareCut } from './useShareCut.ts'
@@ -75,7 +76,7 @@ export function App() {
       if (!files) return
       if (!files.length) s.setError('That didn’t arrive. Open ShareCut and choose the file here.')
       else openFiles(files)
-    }).catch(() => s.setError('That didn’t arrive. Open ShareCut and choose the file here.'))
+    }).catch((e) => s.setError(e instanceof Error && e.message.startsWith('Choose up to 10') ? e.message : 'That didn’t arrive. Open ShareCut and choose the file here.'))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -176,6 +177,9 @@ export function App() {
   const doubts = [...missed, ...s.regions.filter((r) => r.doubt && !(s.edit.keepOnly && s.covered.has(r.id)))].sort((a, b) => order.indexOf(a.doubt!) - order.indexOf(b.doubt!) || Number(!!s.answers?.verdict.reliedOn.includes(b.id)) - Number(!!s.answers?.verdict.reliedOn.includes(a.id)))
   const unsure = !s.asking && !s.reading && view === undefined ? doubts[0] : undefined
   const askAbout = unsure && <button className="risk" onClick={() => { turnToPage(sourceOf(unsure)); setDoubt(unsure) }}>{ASK[unsure.doubt!].label}</button>
+  /** A copy must not prove a payment that the original shows as failed or refunded. */
+  const omitted = s.answers?.verdict.satisfied && ['cost', 'paid', 'double'].includes(s.claimId)
+    ? leftOut(toDraft(s.regions, NONE, s.audience, s.claim, undefined, !!pdf, files && fileNumbers(files)), approved, s.answers.verdict.reliedOn) : undefined
   const checked = check && !check.leaked.length && !check.lost.length && s.answers?.verdict.satisfied
   const picture = () => paired ? stackPictures(s.pages[0]!.output, s.pages[1]!.output) : s.pages[0]!.output
   const filename = pdf ? 'sharecut.pdf' : paired ? 'sharecut-together.png' : 'sharecut.png'
@@ -251,8 +255,8 @@ export function App() {
       setNote('Review the final copy before exporting.')
       return
     }
-    if (issue || review || selectedConflict || doubts.length) {
-      const message = [issue, ...(s.answers?.findings.map((f) => f.claim) ?? []), selectedConflict && 'Your selection includes private information.', ...new Set(doubts.map((r) => ASK[r.doubt!].warning))].filter(Boolean).join(' ')
+    if (issue || review || selectedConflict || doubts.length || omitted || alike.length) {
+      const message = [issue, ...(s.answers?.findings.map((f) => f.claim) ?? []), selectedConflict && 'Your selection includes private information.', omitted, alike.length && 'The same wallpaper connects these chats.', ...new Set(doubts.map((r) => ASK[r.doubt!].warning))].filter(Boolean).join(' ')
       if (!window.confirm(message + ' Export this copy anyway?')) return
     }
     setSaving(true)
@@ -288,10 +292,16 @@ export function App() {
     !check ? 'Reading your copy back…' :
     check.leaked.length ? 'A covered value may still be visible elsewhere.' :
     check.lost.length ? 'Some evidence could not be read back.' :
+    omitted ? omitted :
+    checked && check.pixelsOnly ? 'Selected pixels match the original. Check the wording yourself.' :
     checked ? paged || paired ? `${whatWasChecked()} The evidence matches.` : 'Read back: the evidence matches.' : 'This copy may not prove your point yet.'
 
   const wallpapers = s.pages.filter((p) => !paged || p.number === current).flatMap((p) => p.regions.filter((r) => r.around).map((r) => r.id))
   const plain = wallpapers.every((id) => s.covered.has(id))
+  // Friends, colleagues and a shop know who sent it anyway.
+  const behind = s.edit.keepOnly || s.audience !== 'public' ? [] : s.pages.filter((p) => !p.skipped).flatMap((p) => p.regions.filter((r) => r.look && !s.covered.has(r.id)))
+  const alike = behind.filter((r) => behind.some((o) => o !== r && sameWallpaper(r.look!, o.look!))).map((r) => r.id)
+  const hideAlike = () => { setView(undefined); s.setWallpaper(alike, true) }
   const selection = (
     <div className="selection-tools">
       <button aria-pressed={selecting} disabled={s.asking || s.reading} onClick={() => {
@@ -351,8 +361,9 @@ export function App() {
             <AddFiles busy={s.asking || s.reading} reading={s.reading} full={shot.images.length >= MAX_PAGES} onFiles={addFiles} />
           </div>
           {described.map((p) => <PdfFindings key={p.file} report={p.info.report} name={files ? `The ${fileLabel(files, p.file)}`.replace(/^The (PDF \d)/, '$1') : undefined} open={inside === p.file} onOpen={() => setInside(p.file)} onClose={() => setInside(undefined)} />)}
-          {links.length > 0 && !s.asking && !s.reading && !selecting && view === undefined && <div className="link-alert">
+          {(links.length > 0 || alike.length > 0) && !s.asking && !s.reading && !selecting && view === undefined && <div className="link-alert">
             <strong>Connected clues</strong>
+            {alike.length > 0 && <button onClick={hideAlike}>The same wallpaper is behind {alike.length > 2 ? `${alike.length} chats` : 'both chats'}, so they may come from the same phone. <b>Hide wallpaper</b></button>}
             {links.map((finding, index) => <button key={index} onClick={() => setLink(finding)}>
               {finding.claim} <b>Review link</b>
             </button>)}
@@ -390,7 +401,8 @@ export function App() {
             <h2>Stranger</h2>
             {s.asking && !shown && <p>Looking for a way in…</p>}
             {waiting && <p>{view === -1 ? 'If you sent this one, I’d have everything.' : 'Let’s see what you’ve left me.'}</p>}
-            {shown && view !== -1 && !findings.length && (unsure
+            {shown && view === undefined && !s.asking && alike.length > 0 && <p>I recognize the wallpaper. These chats look like they come from the same phone.</p>}
+            {shown && view !== -1 && !findings.length && !(alike.length && view === undefined) && (unsure
               ? <><p>{ASK[unsure.doubt!].stranger}</p><p>{askAbout}</p></>
               : <><p>I found no more clues.</p><p className="aside">Review the copy before you share it.</p></>)}
             {findings.length > 0 && (
@@ -426,9 +438,10 @@ export function App() {
 
         <footer className="bar">
           <div className="status">
-            <p role="status" className={s.error || s.check === 'failed' || check?.leaked.length || check?.lost.length ? 'warn' : ''}>{s.error || note || checkLine}</p>
+            <p role="status" className={s.error || s.check === 'failed' || check?.leaked.length || check?.lost.length || omitted ? 'warn' : ''}>{s.error || note || checkLine}</p>
             {askAbout}
             {links.length > 0 && !s.asking && !s.reading && <button className="risk" onClick={() => setLink(links[0])}>Connected clues · Review</button>}
+            {!links.length && alike.length > 0 && !s.asking && !s.reading && <button className="risk" onClick={hideAlike}>Same wallpaper · Hide</button>}
             {!links.length && (visibleRisk || selectedConflict) && !s.asking && <button className="risk" onClick={() => {
               setView(undefined)
               turnTo(selectedConflict?.id ?? review?.clues[0])

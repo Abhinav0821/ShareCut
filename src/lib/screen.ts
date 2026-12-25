@@ -1,9 +1,11 @@
-import { CLOCK, chatScreen, likelyBubbles, cleanSheet, edgesIn, inside, type ChatScreen, type Pixels } from './chatscreen.ts'
-import { detect } from './detect.ts'
+import { CLOCK, chatScreen, likelyBubbles, cleanSheet, edgesIn, inside, inkOnWhite, flatShapes, covers, type ChatScreen, type Pixels } from './chatscreen.ts'
+import { everyday } from './common.ts'
+import { FIRST_NAMES, detect } from './detect.ts'
 import { union, type Box, type Region, type Segment, type Word } from './model.ts'
 import { recheckMoney } from './money.ts'
 import { layout, readImage, readLine } from './ocr.ts'
 import { findPictures, overlaps } from './pictures.ts'
+import { lookOf } from './wallpaper.ts'
 
 /** Where the words of a chat are. The finished copy is read back in the same places, without the artwork. */
 const places = new WeakMap<HTMLCanvasElement, Box[]>()
@@ -39,7 +41,34 @@ export async function screenRegions(image: HTMLCanvasElement, raw: Segment[]): P
   firstReadings.set(image, raw)
   const words = detect(await recheckMoney(image, maskedDigits(px, raw)))
   if (!words.length) return []
-  return customerPictures(px, [...words, ...findPictures(image, words)])
+  const pictures = findPictures(image, words)
+  const actions = await orderButtons(image, px, words, pictures)
+  return customerPictures(px, [...words, ...pictures.filter((p) => !actions.some((b) => covers(b, p.box)))])
+}
+
+/** A wide, solid action button can have colourful edges around its lettering. */
+async function orderButtons(image: HTMLCanvasElement, px: Pixels, words: Region[], pictures: Region[]): Promise<Box[]> {
+  const action = /\b(?:reorder|repeat order)\b/i
+  if (!pictures.some((p) => p.box.y > px.height * 0.8)) return []
+  const buttons: Box[] = []
+  for (const { box } of flatShapes(px)) {
+    if (box.y < px.height * 0.8 || box.w < px.width * 0.65 || box.h > px.height * 0.1) continue
+    const labels = words.filter((r) => inside(r.box, box))
+    if (labels.some((r) => r.kind !== 'text' && r.kind !== 'unclear')) continue
+    // Sparse OCR can skip the whole button. Read the button separately before excluding any picture.
+    if (!labels.some((r) => action.test(r.text))) {
+      const crop = document.createElement('canvas')
+      crop.width = box.w
+      crop.height = box.h
+      const ctx = crop.getContext('2d')!
+      ctx.putImageData(inkOnWhite(image.getContext('2d')!.getImageData(box.x, box.y, box.w, box.h)), 0, 0)
+      const lines = await readImage(crop)
+      crop.width = crop.height = 0
+      if (!lines.some((s) => action.test(textOf(s.words)))) continue
+    }
+    buttons.push(grown(box, px.width / 50))
+  }
+  return buttons
 }
 
 async function chatRegions(image: HTMLCanvasElement, px: Pixels, raw: Segment[], chat: ChatScreen): Promise<Region[]> {
@@ -62,11 +91,15 @@ async function chatRegions(image: HTMLCanvasElement, px: Pixels, raw: Segment[],
   const silent: Region[] = []
   // One or two characters are easily missed on a full page, so a message without words gets a look of its own.
   for (const b of bubbles) {
-    if (body.some((w) => inside(w.box, b) && !CLOCK.test(w.text) && !/^[AP]M$/i.test(w.text))) continue
-    const stamp = body.filter((w) => inside(w.box, b))
+    const here = body.filter((w) => inside(w.box, b))
+    const stamp = here.filter((w) => CLOCK.test(w.text) || /^[AP]M$/i.test(w.text))
+    const content = here.filter((w) => !stamp.includes(w))
+    const short = content.length === 1 && /^\d{1,2}$/.test(content[0]!.text)
+    if (content.length && !short) continue
     const box = { x: b.x + image.width * 0.015, y: b.y + 5, w: (stamp.length ? Math.min(...stamp.map((w) => w.box.x)) - 4 : b.x + b.w) - b.x - image.width * 0.015, h: b.h - 10 }
     if (box.w < 8 || edgesIn(px, box) < 0.004) continue
-    const found = await readAlone(sheet, box)
+    const found = await readAlone(sheet, box, short ? '0123456789' : '')
+    if (short) body.splice(body.indexOf(content[0]!), 1)
     if (found.word) body.push(found.word)
     else silent.push({ id: '', kind: 'text', text: 'a message', row: 0, box: found.box, doubt: 'message' })
   }
@@ -76,7 +109,7 @@ async function chatRegions(image: HTMLCanvasElement, px: Pixels, raw: Segment[],
   }
   sheet.width = sheet.height = 0
 
-  const regions = detect(await recheckMoney(image, maskedDigits(px, layout(body))))
+  const regions = detect(await recheckMoney(image, maskedDigits(px, chatContacts(layout(body)))))
     .map((r): Region => (photos.some((p) => inside(r.box, p)) ? { ...r, kind: 'unclear' } : r))
   const add = (r: Omit<Region, 'id' | 'row'>, letter = 'r') => {
     const same = regions.filter((o) => o.id[0] === letter).length
@@ -101,12 +134,59 @@ async function chatRegions(image: HTMLCanvasElement, px: Pixels, raw: Segment[],
     regions.forEach((r, i) => { if (r.id[0] === 'r' && r.kind !== 'unclear' && inside(r.box, box)) regions[i] = { ...r, kind: 'unclear' } })
     add({ kind: 'picture', text: 'picture', box }, 'p')
   }
-  for (const box of photos) add({ kind: 'picture', text: 'picture', box }, 'p')
-  if (artwork) add({
-    kind: 'picture', text: 'background', box: { x: 0, y: 0, w: image.width, h: image.height },
-    around: [...bubbles, ...photos, ...outside, ...(header ? [header] : []), ...(unreadHeader ? [unreadHeader] : [])],
-  }, 'p')
+  for (const photo of photos) {
+    // Include the rounded corners outside the detected straight edge, but keep captions readable.
+    const margin = Math.ceil(image.width / 120)
+    // Forwarded screenshots can have an avatar just outside the detected text block.
+    // A second aligned screenshot may start above the first readable row of its quote.
+    const above = photos.find((p) => p !== photo && Math.abs(p.x - photo.x) < tile &&
+      Math.abs(p.w - photo.w) < tile * 2 && photo.y > p.y + p.h && photo.y - p.y - p.h < tile * 8)
+    const expanded = grown(photo, margin)
+    if (photo.x > image.width * 0.2 && photo.w > image.width * 0.45) {
+      const left = Math.min(photo.x, tile * 4)
+      expanded.x -= left
+      expanded.w += left
+    }
+    if (above && !bubbles.some((b) => b.y >= above.y + above.h && b.y + b.h <= photo.y && b.h > tile * 2 && b.w > tile * 5)) {
+      const top = above.y + above.h
+      expanded.h += expanded.y - top
+      expanded.y = top
+    }
+    const box = clearOf(expanded, body.filter((w) => real(w) && !inside(w.box, expanded)).map((w) => w.box), margin * 2)
+    // OCR can also read part of the attachment outside its detected inner rectangle.
+    regions.forEach((r, i) => {
+      if (r.kind !== 'picture' && inside(r.box, box)) regions[i] = { ...r, kind: 'unclear' }
+    })
+    add({ kind: 'picture', text: 'picture', box }, 'p')
+  }
+  if (artwork) {
+    const around = [...bubbles, ...photos, ...outside, ...(header ? [header] : []), ...(unreadHeader ? [unreadHeader] : [])]
+    add({ kind: 'picture', text: 'background', box: { x: 0, y: 0, w: image.width, h: image.height }, around, look: lookOf(px, around) }, 'p')
+  }
   return regions
+}
+
+/** First names that are also words, so in small letters they say nothing. */
+const ALSO_WORDS = /^(?:will|jan|mark|grace|victor|jack|may|jean|sam|dev|suman|harsh|yash)$/
+const BEFORE_NAME = /^(?:with|ask|asked|tell|told|call|called|text|texted|message|meet|met|contact|hi|hey|hello)$/i
+const AFTER_NAME = /^(?:said|says|told|asked|called|texted|replied|didn['’]?t|isn['’]?t|wasn['’]?t)$/i
+
+/**
+ * People write names in small letters in a chat. A known first name is one wherever it stands. Another word that is not
+ * an everyday one may be a name if it stands where names do. Either way it is covered and the user is asked.
+ */
+export function chatContacts(segments: Segment[]): Segment[] {
+  return segments.map((s) => {
+    const words = s.words.map((w, i): Word => {
+      if (w.doubt || !/^\p{Ll}{3,}(?:['’]s)?[,.!?]*$/u.test(w.text)) return w
+      const bare = w.text.replace(/['’]s\b/, '').replace(/[^\p{L}]/gu, '')
+      if (FIRST_NAMES.has(bare)) return ALSO_WORDS.test(bare) ? w : { ...w, doubt: 'contact' }
+      const before = s.words[i - 1]?.text ?? '', after = s.words[i + 1]?.text ?? ''
+      const placed = BEFORE_NAME.test(before) || AFTER_NAME.test(after) || (/^to$/i.test(before) && /^(?:spoke|spoken|talk|talked|talking|speak|speaking)$/i.test(s.words[i - 2]?.text ?? ''))
+      return placed && w.conf > 60 && !everyday(bare) ? { ...w, doubt: 'contact' } : w
+    })
+    return { ...s, words }
+  })
 }
 
 /** Dots that hide part of a number are often not read at all. What is left is two short numbers with something drawn between them. */
@@ -146,7 +226,7 @@ const within = (a: Box, b: Box): Box => {
 }
 
 /** Cuts one line out as tightly as its ink allows and reads it alone, twice as large. */
-async function readAlone(sheet: HTMLCanvasElement, b: Box): Promise<{ word?: Word; box: Box }> {
+async function readAlone(sheet: HTMLCanvasElement, b: Box, only = ''): Promise<{ word?: Word; box: Box }> {
   const x0 = Math.max(0, Math.round(b.x)), y0 = Math.max(0, Math.round(b.y)), w = Math.round(b.w), h = Math.round(b.h)
   const { data } = sheet.getContext('2d', { willReadFrequently: true })!.getImageData(x0, y0, w, h)
   let left = w, right = -1, top = h, bottom = -1
@@ -158,7 +238,7 @@ async function readAlone(sheet: HTMLCanvasElement, b: Box): Promise<{ word?: Wor
   const ctx = line.getContext('2d')!
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, line.width, line.height)
   ctx.drawImage(sheet, box.x, box.y, box.w, box.h, pad, pad, box.w * scale, box.h * scale)
-  const { text, conf } = await readLine(line)
+  const { text, conf } = await readLine(line, only)
   return conf > 50 && /[\p{L}\p{N}]/u.test(text) ? { word: { text: text.replace(/\s+/g, ' '), conf, box }, box } : { box }
 }
 

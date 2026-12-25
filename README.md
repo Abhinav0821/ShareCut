@@ -12,7 +12,7 @@ Paste a screenshot, say who it is for and what it should show, and get a copy th
 
 **Keep this visible** lets you pick the lines to share in a chat, email, post, schedule or error report. Tap a cover to see the reason and preview the effect of restoring it locally. For an ID or document image, choose **ID & Documents** on the home screen.
 
-In document mode, the browser reads text, checks for QR codes and barcodes, and builds a new PNG from only the selected text. No original pixels are copied. The Aadhaar, PAN and passport presets recognize common fields, with a generic option for other documents. Review the selected text against the original before saving. This is a sharing copy, not a credential or a substitute for official verification.
+In document mode, the browser reads text, checks for QR codes and barcodes, and builds a new PNG from only the selected text. No original pixels are copied. The Aadhaar, PAN and passport presets recognize common fields, with a generic option for other documents. Long numbers are only offered as their last four digits, with a warning if an Aadhaar check digit does not fit. Review the selected text against the original before saving. This is a sharing copy, not a credential or a substitute for official verification.
 
 ## ShareCut Together
 
@@ -22,7 +22,7 @@ Both screenshots use one audience and one claim. **Review link** shows the relev
 
 **Copy both** and **Save both** produce one PNG with the first screenshot above the second.
 
-The local rules check matching solo shifts and repeated references. One payment that appears on both a receipt and a statement does not count as a double charge. Gemini can reason about other connections after you review the visible words for each image. OCR and export checks run on-device. Check the result yourself, especially when dates, names or small text are unclear. ID documents use their separate local workflow.
+The local rules check matching solo shifts, repeated references, several unusual words in common, and the same wallpaper behind two chats. One payment that appears on both a receipt and a statement does not count as a double charge. Gemini can reason about other connections after you review the visible words for each image. OCR and export checks run on-device. Check the result yourself, especially when dates, names or small text are unclear. ID documents use their separate local workflow.
 
 ## ShareCut Text
 
@@ -89,7 +89,7 @@ ShareCut negotiates between them:
 
 ![Architecture](docs/architecture.svg)
 
-1. **Read.** Tesseract runs in the browser. A detector places every word it reads in one labelled region: name, address, order number, amount, error and so on. Photo-like areas are flagged too, because OCR cannot vouch for them. In a chat, the messages, the contact and sent photos are found by their shapes, so wallpaper is not mistaken for a photo; **Hide wallpaper** removes it. A name next to a phone number is covered, even if the number is already partly masked. Currency signs are compared by shape, because the OCR data has no ₹.
+1. **Read.** Tesseract runs in the browser. A detector places every word it reads in one labelled region: name, address, order number, amount, error and so on. Photo-like areas are flagged too, because OCR cannot vouch for them. In a chat, the messages, the contact and sent photos are found by their shapes, so wallpaper is not mistaken for a photo; **Hide wallpaper** removes it. A name next to a phone number is covered, even if the number is already partly masked. Currency signs are compared by shape, because the OCR data has no ₹. A payment marked as failed, pending or refunded is no proof of payment, even if that is written on another line, and ShareCut warns you if your copy leaves it out.
 2. **First pass.** Identifiers are covered on the device, depending on the audience, before any referee looks.
 3. **Attack and judge.** Both referees answer at the same time.
 4. **Probe.** For each inference, ShareCut covers one suspected clue and attacks again. If the inference disappears, that clue was the cause. It then picks the cheapest set of cuts that works, and never cuts something the proof relies on.
@@ -158,6 +158,7 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 - A clean result means *our* Stranger found nothing. It is not a guarantee.
 - OCR is English only and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
 - Chats are recognised by flat bubbles with a time in them. Bubbles with gradients, or without times, are read like any other picture.
+- In a chat screenshot, a name in small letters is found if it is a common first name or stands where names do, as in "spoke to…". Others need a tap.
 - ShareCut Text reads English. Its meaning check knows common function words and will miss sarcasm, idiom and subtle shifts, so read the result once. Nicknames and unusual names may need a tap.
 - The PDF check compares pictures of the page, so very unusual files can fool it. It does not look for scripts, and it checks only the pages you open. Up to three earlier versions are compared, by their text and not their pictures.
 - In a mixed set, the device rules compare labelled facts (job, workplace, start date), shared references and duty rosters. Links put in other words need Gemini, and a mixed review makes more Gemini calls than a single picture.

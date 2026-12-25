@@ -25,7 +25,7 @@ export const CLOCK = /^\D{0,2}\d{1,2}[:.]\d{2}\s?(?:[AP]M)?\D{0,3}$/i
 interface Shape { box: Box; colour: [number, number, number] }
 
 /** Areas of one flat colour with straight sides. Text inside them does not matter, and patterned artwork has none. */
-function flatShapes({ width, height, data }: Pixels): Shape[] {
+export function flatShapes({ width, height, data }: Pixels): Shape[] {
   const g = Math.max(3, Math.round(width / 300)), cols = Math.floor(width / g), rows = Math.floor(height / g)
   const colour = new Int32Array(cols * rows).fill(-1)
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {

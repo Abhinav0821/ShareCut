@@ -6,6 +6,21 @@ import { readLine } from './ocr.ts'
 const AMOUNT = /^([-−+]?)([^\d\s,.#(+−-]{0,2})(-?\d[\d,]*(?:\.\d{1,2})?)$/
 /** What the reader makes of a currency sign that it does not know. */
 const LOOKS_LIKE_SIGN = /^(?:[$€£¥₹%&?*§=~<«{]|[FRZXTE])$/i
+const BILL_ROW = /\b(?:mrp|(?:item|bill|grand|sub|order|final|net|amount)\s*total|total|paid|amount due|discount|charges?|fees?|tax(?:es)?|gst|vat|subtotal)\b/i
+
+/** Whole-rupee bills may have no decimal prices to locate the amount column. */
+export function billEdges(segments: Segment[]): number[] {
+  const edges: number[] = []
+  for (const seg of segments) {
+    const last = seg.words.at(-1)
+    if (!last || !AMOUNT.test(last.text)) continue
+    const row = segments.filter((s) => s.row === seg.row).flatMap((s) => s.words)
+    if (row.at(-1) === last && BILL_ROW.test(row.slice(0, -1).map((w) => w.text).join(' '))) {
+      edges.push(last.box.x + last.box.w)
+    }
+  }
+  return edges
+}
 const has = (s: string): s is Sign => (SIGNS as readonly string[]).includes(s)
 const valueOf = (s: string) => Number(s.replace(/[^\d.]/g, ''))
 
@@ -46,6 +61,7 @@ export async function recheckMoney(image: HTMLCanvasElement, segments: Segment[]
   const looks: Look[] = [], gone = new Set<Word>()
   const words = segments.flatMap((s) => s.words)
   const edges = words.filter((w) => /^[$€£¥₹]?\d[\d,]*\.\d{2}$/.test(w.text)).map((w) => w.box.x + w.box.w)
+  edges.push(...billEdges(segments))
   let rereads = 12
   for (const seg of segments) for (const [i, word] of seg.words.entries()) {
     const m = AMOUNT.exec(word.text)
@@ -100,7 +116,7 @@ export async function recheckMoney(image: HTMLCanvasElement, segments: Segment[]
       }
     }
     // A bare number in the column of prices counts only if its sign is really there.
-    if (plain && !look.sure) continue
+    if (plain && !look.sure && !look.hasSign) continue
     looks.push(look)
   }
   if (!looks.length) return segments

@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { Audience } from '../shared/types.ts'
 import { chatScreen, likelyBubbles, type Pixels } from '../src/lib/chatscreen.ts'
-import { asMoney } from '../src/lib/claims.ts'
+import { asMoney, leftOut } from '../src/lib/claims.ts'
 import { detect } from '../src/lib/detect.ts'
 import { deviceEngine } from '../src/lib/engine.ts'
 import { UNSURE_CURRENCY, firstPass, toDraft, type Box, type Region, type Word } from '../src/lib/model.ts'
-import { addsUp, agreeOnSign, type Look } from '../src/lib/money.ts'
+import { sameWallpaper, lookOf } from '../src/lib/wallpaper.ts'
+import { addsUp, agreeOnSign, billEdges, type Look } from '../src/lib/money.ts'
 import { layout } from '../src/lib/ocr.ts'
 import { compareExport } from '../src/lib/render.ts'
-import { clearOf } from '../src/lib/screen.ts'
+import { chatContacts, clearOf } from '../src/lib/screen.ts'
 import { screen } from './core.test.ts'
 
 const read = (...rows: string[]) => detect(screen(...rows))
@@ -16,6 +17,25 @@ const kindOf = (regions: Region[], text: string) => regions.find((r) => r.text.i
 const cost = async (regions: Region[], hidden = new Set<string>(), audience: Audience = 'friends') => deviceEngine.judge(toDraft(regions, hidden, audience, 'what it cost'))
 
 describe('contact details', () => {
+  it('protects payment addresses without a domain suffix', () => {
+    const regions = read('payuser@okaxis', 'example@upi')
+    expect(regions.map((r) => r.kind)).toEqual(['account', 'account'])
+    expect(firstPass(regions, 'public').size).toBe(2)
+    expect(JSON.stringify(toDraft(regions, new Set(), 'public', 'what was said'))).not.toContain('@')
+  })
+  it('protects the location below a delivery status and short order references', () => {
+    const regions = read('Delivered', 'A-14, Pine Court, Sector 3, Hillview...', 'Order #12')
+    expect(kindOf(regions, 'Pine Court')).toBe('address')
+    expect(kindOf(regions, '#12')).toBe('order')
+    expect(kindOf(read('Delivered', '12 Dec 2026, 9:30 PM'), '12 Dec')).toBe('date')
+  })
+  it('asks about a lowercase name in conversation and withholds it by default', () => {
+    const regions = detect(chatContacts(screen('but with samreen', 'with friends', 'with the team')))
+    const suspect = regions.find((r) => r.text === 'samreen')!
+    expect(suspect).toMatchObject({ kind: 'name', doubt: 'contact' })
+    expect(regions.filter((r) => r.doubt)).toHaveLength(1)
+    expect(JSON.stringify(toDraft(regions, firstPass(regions, 'friends'), 'friends', 'what was said'))).not.toContain('samreen')
+  })
   it.each(['987654XXXX', '98****3210', '98••••••10', '+91 98*** ***21', '98765 XXXXX', '98xxxxxx10'])('treats %s as a phone number', (n) => {
     const regions = read('Zubin Contractor', n)
     expect(['phone', 'card']).toContain(kindOf(regions, n))
@@ -34,7 +54,91 @@ describe('contact details', () => {
   })
 })
 
+describe('a payment that did not happen', () => {
+  const ask = async (claim: string, ...rows: string[]) => deviceEngine.judge(toDraft(read(...rows), new Set(), 'public', claim))
+  it.each([
+    [['Paid to Cafe | ₹200.00', 'Status | Failed'], 'didn’t go through'],
+    [['Transaction failed', 'Paid to Cafe | ₹200.00'], 'didn’t go through'],
+    [['Payment of | ₹200.00', 'Payment not successful'], 'didn’t go through'],
+    [["Payment didn't go through | ₹200.00"], 'didn’t go through'],
+    [['Not yet paid | ₹200.00'], 'isn’t complete yet'],
+    [['Payment processing | ₹200.00'], 'isn’t complete yet'],
+    [['Payment on hold | ₹200.00'], 'isn’t complete yet'],
+    [['Awaiting payment | ₹200.00'], 'isn’t complete yet'],
+    [['Paid to Cafe | ₹200.00', 'Refunded on 12 Dec 2026'], 'was refunded'],
+    [['Paid | ₹200.00', 'Refund | ₹200.00'], 'was refunded'],
+  ])('%j is no proof', async (rows, why) => {
+    for (const claim of ['I made a payment', 'what it cost']) expect(await ask(claim, ...rows)).toMatchObject({ satisfied: false, say: expect.stringContaining(why) })
+  })
+  it.each([
+    [['Paid to Cafe | ₹200.00', 'Completed']],
+    [['Paid to Cafe | ₹200.00', 'Payment initiated 9:01 PM', 'Payment successful']],
+    [['Paid | ₹200.00', 'If your payment failed, contact support']],
+    [['Paid | ₹200.00', 'Delivery failed']],
+    [['Paid | ₹200.00', 'Refund | ₹20.00']],
+    [['Payment processing fee | ₹5.00', 'Paid | ₹200.00']],
+  ])('%j still is', async (rows) => expect((await ask('I made a payment', ...rows)).satisfied).toBe(true))
+  it('reads a bill that is marked as paid on another line', async () => {
+    expect(await ask('I made a payment', 'Bill total | ₹530', 'Payment', 'Paid via UPI')).toMatchObject({ satisfied: true, say: 'This bill is marked as paid: ₹530.' })
+    expect((await ask('I made a payment', 'Bill total | ₹530', 'Paid via UPI', 'Transaction failed')).satisfied).toBe(false)
+    expect((await ask('I made a payment', 'Bill total | ₹530', 'Payment mode: UPI')).satisfied).toBe(false)
+  })
+  it('belongs to the payment above it in a list', async () =>
+    expect((await ask('I made a payment', 'Paid to Cafe | ₹200.00', 'Failed', 'Paid to Shop | ₹300.00')).say).toBe('I can read the payment of ₹300.00.'))
+  it('counts a failed attempt as no second charge', async () =>
+    expect((await ask('I was charged twice', 'Payment to Cafe | ₹200.00', 'Failed', 'Payment to Cafe | ₹200.00', 'Successful')).satisfied).toBe(false))
+  it('says so when the copy covers the status', async () => {
+    const regions = read('Paid to Cafe | ₹200.00', 'Transaction failed'), draft = (hidden: Set<string>) => toDraft(regions, hidden, 'public', 'I made a payment')
+    const copy = draft(new Set(regions.filter((r) => /failed/.test(r.text)).map((r) => r.id))), { satisfied, reliedOn } = await deviceEngine.judge(copy)
+    expect(satisfied).toBe(true)
+    expect(leftOut(draft(new Set()), copy, reliedOn)).toContain('didn’t go through')
+    expect(leftOut(draft(new Set()), draft(new Set()), reliedOn)).toBeUndefined()
+  })
+})
+
+describe('everyday words', () => {
+  it('never takes them for names or order numbers', () => {
+    const chat = detect(chatContacts(screen('call back later', 'meet there at 5', 'ask about the fee', 'with pizza', 'tell mom', 'call karo')))
+    expect(chat.filter((r) => r.kind === 'name')).toEqual([])
+    expect(read('#travel', '#fitness goals', 'mid-2024 plan', 'covid-2019 rules').filter((r) => r.kind === 'order')).toEqual([])
+    expect(kindOf(read('SC-48213'), 'SC')).toBe('order')
+  })
+  it.each(['priya said yes', 'spoke to zubeen', 'from arjun', 'hi zubeen'])('finds the name in "%s"', (line) =>
+    expect(detect(chatContacts(screen(line))).filter((r) => r.kind === 'name' && r.doubt === 'contact')).toHaveLength(1))
+})
+
+describe('the picture behind two chats', () => {
+  const paper = (seed: number, soft = false) => {
+    const width = 480, height = 960, data = new Uint8ClampedArray(width * height * 4)
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const v = soft ? 225 + ((x + y) % 7 ? 0 : 20) : 128 + 90 * Math.sin((x + seed * 71) / (31 + seed * 9)) * Math.cos((y - seed * 53) / (47 + seed * 13))
+      data.set([v, v * 0.8, 255 - v, 255], (y * width + x) * 4)
+    }
+    return { width, height, data }
+  }
+  const at = (y: number) => [{ x: 40, y, w: 300, h: 120 }]
+  it('is noticed under different messages', () => expect(sameWallpaper(lookOf(paper(1), at(100)), lookOf(paper(1), at(500)))).toBe(true))
+  it('is not the same as another one', () => expect(sameWallpaper(lookOf(paper(1), at(100)), lookOf(paper(2), at(100)))).toBe(false))
+  it('does not count if every phone has it', () => expect(sameWallpaper(lookOf(paper(1, true), at(100)), lookOf(paper(1, true), at(500)))).toBe(false))
+})
+
 describe('what it cost', () => {
+  it.each(['Not paid', 'Payment refunded', 'Payment pending', 'Payment failed', 'Payment reversed', 'Payment cancelled'])('rejects %s as payment evidence', async (label) => {
+    const regions = read(label + ' | ₹200.00')
+    const result = await deviceEngine.judge(toDraft(regions, new Set(), 'public', 'I made a payment'))
+    expect(result.satisfied).toBe(false)
+  })
+  it('locates whole-number bill columns without treating quantities as prices', () => {
+    expect(billEdges(screen('Item total | 512', 'Handling charge | +%9', 'Bill total | 530'))).toHaveLength(3)
+    expect(billEdges(screen('8 credits', '2 items', '12:30 PM'))).toEqual([])
+  })
+  it('asks which bill matters when different files each show a total', async () => {
+    const regions = read('Bill total | ₹530', 'Grand total | ₹618.40').map((r) => ({ ...r, image: r.row + 1 }))
+    expect((await cost(regions)).satisfied).toBe(false)
+    const chosen = regions.find((r) => r.text === '₹530')!
+    const result = await deviceEngine.judge(toDraft(regions, new Set(), 'public', 'what it cost', new Set([chosen.id])))
+    expect(result.say).toContain('₹530')
+  })
   const bill = ['Item total | ₹1908.00', 'GST (govt. taxes) | ₹53.10', 'Delivery partner fee | ₹50.00', 'Grand total | ₹2011.10', 'Paid | ₹2076.09']
   it('prefers what was paid to any total', async () => expect((await cost(read(...bill))).say).toBe('The amount paid is ₹2,076.09.'))
   it('then a grand total, and never an item total before it', async () => {

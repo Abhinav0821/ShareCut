@@ -11,32 +11,91 @@ export function documentType(segments: Segment[]): DocumentType {
   return 'Other ID or document'
 }
 
+const DATE = /\b\d{1,2}([/.-])\d{1,2}\1(?:\d{4}|\d{2})\b|\b\d{4}-\d{2}-\d{2}\b/g
+
+/** Whether a line holds a long number, even if some of its digits were read as letters. Dates and years are none. */
+export function holdsNumber(line: string): boolean {
+  const groups = line.replace(DATE, ',').match(/[A-Z0-9|]*\d[A-Z0-9|]*(?:[\s/-]{1,3}[A-Z0-9|]*\d[A-Z0-9|]*)*/gi) ?? []
+  return groups.some((g) => {
+    if (/^(?:19|20)\d{2}(?:[\s/-]+(?:19|20)\d{2})?$/.test(g)) return false
+    const digits = g.replace(/\D/g, '').length, all = g.replace(/[^A-Z0-9|]/gi, '').length
+    return digits >= 7 || (digits >= 4 && all >= 10) || g.split(/[\s/-]+/).some((t) => /[A-Z]/i.test(t) && t.length >= 6 && t.replace(/\D/g, '').length >= 4)
+  })
+}
+
+/** The last digit of an Aadhaar number and of a VID follows from the others (Verhoeff), so a misread digit shows. */
+export function digitsAddUp(number: string): boolean {
+  const order = [1, 5, 7, 6, 2, 8, 3, 0, 9, 4]
+  const times = (a: number, b: number) => (a < 5 ? (b < 5 ? (a + b) % 5 : 5 + ((a + b - 5) % 5)) : b < 5 ? 5 + ((a - 5 - b + 5) % 5) : (a - b + 5) % 5)
+  let sum = 0
+  ;[...number].reverse().forEach((d, i) => {
+    let n = Number(d)
+    for (let k = 0; k < i % 8; k++) n = order[n]!
+    sum = times(sum, n)
+  })
+  return sum === 0
+}
+
+/** The last digits of an Aadhaar number, a VID, or both on one line. Nothing if any part of the line is another number. */
+function aadhaarIn(line: string): { number?: string; vid?: string; unsure?: boolean } | undefined {
+  let number: string | undefined, vid: string | undefined
+  let unsure = false
+  const rest = line
+    .replace(/\b(?:VID|Virtual\s*ID)\s*[:.]?\s*((?:\d[\s-]?){15}\d)(?![\s-]?\d|[A-Z])/i, (_, n: string) => { vid = n.slice(-4); unsure ||= !digitsAddUp(n.replace(/\D/g, '')); return ' ' })
+    .replace(/(?<![A-Z0-9]|\d[\s-])(?:(?:\d[\s-]?){8}|(?:[xX*•][\s-]?){8})(\d{4})(?![\s-]?\d|[A-Z])/i, (all: string, n: string) => { number = n; unsure ||= /^[\d\s-]+$/.test(all) && !digitsAddUp(all.replace(/\D/g, '')); return ' ' })
+  if ((!number && !vid) || holdsNumber(rest) || /\bVID\b/i.test(rest)) return
+  return { number, vid, unsure }
+}
+
 export function documentFields(segments: Segment[], type: DocumentType) {
-  const rows = new Map<number, string[]>()
+  const rows = new Map<number, string[]>(), sure = new Map<number, number[]>()
   for (const s of segments) {
     const words = rows.get(s.row) ?? []
     words.push(...s.words.map((word) => word.text))
     rows.set(s.row, words)
+    sure.set(s.row, [...(sure.get(s.row) ?? []), ...s.words.map((word) => word.conf)])
   }
   const fields: { id: number; text: string; label: string }[] = []
+  const seen = new Set<string>()
   for (const [id, words] of rows) {
     const line = words.join(' ')
     // A machine-readable line is never an exportable field, even if OCR splits it.
     if (/<{2,}|^[A-Z0-9]<[A-Z]{3}|[A-Z0-9<]{25,}/.test(line.replace(/\s/g, ''))) continue
-    const number = line.match(/(?:\d{4}|[xX*•]{4})[ -]?(?:\d{4}|[xX*•]{4})[ -]?(\d{4})\b/)
+    // Placeholders say nothing, and a partly hidden number is only offered as its last four digits.
+    if (/\b[xX]{3,}\b/.test(line) && !/\d/.test(line)) continue
+    const add = (text: string, label: string) => {
+      const key = text.toLowerCase()
+      if (!seen.has(key)) fields.push({ id: fields.length && fields.some((f) => f.id === id) ? id + 0.5 : id, text, label })
+      seen.add(key)
+    }
+    if (type === 'Aadhaar') {
+      const found = aadhaarIn(line)
+      if (found) {
+        const check = found.unsure ? ' · Check them, a digit may be misread' : ''
+        if (found.number) add('Aadhaar ending in ' + found.number, 'Last four digits' + check)
+        if (found.vid) add('VID ending in ' + found.vid, 'Partial VID' + check)
+        continue
+      }
+      // A piece of a number that was read in parts.
+      if (/^[\d\s-]+$/.test(line)) continue
+    }
+    if (/\b[xX]{3,}\b/.test(line) || /\bVID\b/i.test(line)) continue
     const pan = line.match(/\b[A-Z]{5}\d{4}[A-Z]\b/i)
-    const passport = line.match(/\b(?:passport\s*(?:no\.?|number|#)?\s*[:#]?\s*)([A-Z0-9-]{5,})\b/i)
-    if (type === 'Aadhaar' && number) {
-      fields.push({ id, text: 'Aadhaar ending in ' + number[1], label: 'Last four digits' })
-    } else if (type === 'PAN card' && pan) {
-      fields.push({ id, text: 'PAN ending in ' + pan[0].slice(-4), label: 'Partial PAN' })
-    } else if (type === 'Passport' && passport && /[0-9]/.test(passport[1]!)) {
-      fields.push({ id, text: 'Passport ending in ' + passport[1]!.slice(-4), label: 'Partial passport number' })
+    const passport = line.match(/\bpassport\s*(?:no\.?|number|#)?\s*[:#]?\s*([A-Z0-9-]{5,})\b/i) ?? line.match(/^([A-Z]\d{7})$/)
+    if (type === 'PAN card' && pan) add('PAN ending in ' + pan[0].slice(-4), 'Partial PAN')
+    else if (type === 'Passport' && passport && /\d/.test(passport[1]!)) add('Passport ending in ' + passport[1]!.slice(-4), 'Partial passport number')
+    else if (holdsNumber(line)) {
+      // One misread digit must not turn a whole number into ordinary text. With a label, its end is enough.
+      const labelled = line.match(/^([\p{L}][\p{L}\s./]{2,30}?)[\s:.#-]+([A-Z0-9][A-Z0-9\s/-]*)$/iu)
+      const end = labelled?.[2]!.replace(/[^A-Z0-9]/gi, '').slice(-4)
+      if (labelled && end && /^\d{4}$/.test(end) && !/aadhaa?r|uid/i.test(line)) add(`${labelled[1]!.trim()} ending in ${end}`, 'Partial number')
     } else {
       const label = /expir|valid (?:until|to)|date of expiration/i.test(line) ? 'Expiry' :
         /birth|\bdob\b/i.test(line) ? 'Date of birth' : /address/i.test(line) ? 'Address' :
         /\bname\b/i.test(line) ? 'Name' : 'Text'
-      fields.push({ id, text: line, label })
+      // Text in another script is read as scraps of Latin letters. Nobody would pick those.
+      const clear = sure.get(id)!.reduce((sum, conf) => sum + conf, 0) / words.length
+      if (label !== 'Text' || (clear >= 60 && /\p{L}{3}|\d{2}/u.test(line)) || /^[MF]$/.test(line)) add(line, label)
     }
   }
   return fields

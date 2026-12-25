@@ -1,5 +1,5 @@
 import type { Kind } from '../../shared/types.ts'
-import { EMAIL, SECRET, luhn } from '../../shared/patterns.ts'
+import { EMAIL, UPI, SECRET, luhn } from '../../shared/patterns.ts'
 import { union, type Region, type Segment, type Word } from './model.ts'
 
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*'
@@ -17,6 +17,7 @@ const PATTERNS: [Kind, RegExp][] = [
   ['secret', /\b(?:passport|document|identity)\s*(?:no\.?|number|#|id)?\s*[:#]?\s*[A-Z0-9-]*\d{4,}[A-Z0-9-]*\b/i],
   ['secret', /(?:password|passcode|otp|pin|api[_ ]?key|token|secret)\s?(?:is|[:=])\s?\S+/i],
   ['email', EMAIL],
+  ['account', UPI],
   ['username', /(?:\/Users\/|\/home\/|C:\\Users\\)[^\s/\\]+\S*/i],
   ['link', /\bhttps?:\/\/\S+|\bwww\.\S+/i],
   ['username', /(?<!\S)@[a-z][\w.]{2,}/i],
@@ -26,7 +27,9 @@ const PATTERNS: [Kind, RegExp][] = [
   ['card', /(?:(?:visa|mastercard|amex|rupay|debit|credit|card)\s+)?(?:ending(?:\s+in)?\s+|[•*xX.·+«»]{2,}[\s•*xX.·+«»]*)\d{4}\b/i],
   ['account', /\b\d(?:[ -]?\d){12,18}\b/],
   ['tracking', /\b(?:1Z[0-9A-Z]{10,}|[A-Z]{2}\d{9}[A-Z]{2})\b/],
-  ['order', /#\s?[A-Z0-9][A-Z0-9-]{4,}\b|\b[A-Z]{2,5}-[A-Z0-9-]*\d{3,}[A-Z0-9-]*\b/],
+  ['order', /\border\s*#\s*\d+\b/i],
+  // Capitals only, and a digit: "#travel" and "mid-2024" are ordinary words.
+  ['order', /#\s?(?=[A-Z-]*\d)[A-Z0-9][A-Z0-9-]{4,}\b|\b(?!(?:COVID|SEM|MID|PRE|POST|EARLY|LATE|FY|AY)-(?:19|20)\d{2}\b)[A-Z]{2,5}-[A-Z0-9-]*\d{3,}[A-Z0-9-]*\b/],
   ['address', new RegExp(`\\b\\d{1,5}[A-Za-z]?,?\\s+(?:[A-Z][\\w']+\\s+){1,3}${STREET}\\b[.,]?(?:.*)`, 'i')],
   ['address', /\b(?:apt|flat|unit|suite|apartment)\.?\s?#?\d+[A-Z]?\b/i],
   ['address', /[A-Z][a-zA-Z ]+,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/],
@@ -44,7 +47,7 @@ const LABELS: [Kind, RegExp][] = [
   ['name', /^(?:name|customer|account holder|passenger|patient|recipient|courier|driver|rider|cardholder|bill(?:ed)? to)\b/i],
   ['phone', /^(?:phone|mobile|tel|contact|call)\b/i],
   ['tracking', /^tracking\b/i],
-  ['order', /^(?:order|booking|reference|ref|invoice|ticket|transaction|confirmation|receipt)\s*(?:id|no|number|ref|code|#)?\b/i],
+  ['order', /^(?:order(?!\s+(?:details|delivered|placed|total|summary|status)\b)|booking|reference|ref|invoice|ticket|transaction|confirmation|receipt)\s*(?:id|no|number|ref|code|#)?\b/i],
   ['account', /^(?:account|iban|a\/c|routing|sort code|upi|member(?:ship)?)\b/i],
   ['balance', /^(?:(?:available|current|closing|account)\s+)?balance\b/i],
   ['place', /^(?:branch|store|outlet|pick(?:ed)?\s?-?up(?: from)?|restaurant|location)\b/i],
@@ -58,7 +61,11 @@ fernando finn gabriel george grace hana hannah harry hassan helen ibrahim imani 
 javier jean jessica john jonas jose julia kabir karan karen karim kavya kenji kevin kiran kofi laila lara laura leah leila leo liam lina
 lucas lucia luis luna maja manoj marco maria mariam marie mark marta mateo maya mei mia michael mina mohamed nadia naomi nate neha nia
 nick nikhil nina noah noor nora olivia omar oscar owen pablo paul pedro peter pooja priya rachel rahul raj ravi rebecca riya rohan rosa
-ruth sam samir sana sara sarah sofia sophie sunita tariq theo thomas tom valentina victor vikram wei will yara yuki yusuf zara zoe`.split(/\s+/))
+ruth sam samir sana sara sarah sofia sophie sunita tariq theo thomas tom valentina victor vikram wei will yara yuki yusuf zara zoe
+aakash aarti abhishek aditi ajay akash akhil akshay aman amir amrita ananya aniket anil anjali ankit ankita anushka arnav aryan ashish ashwin ayesha ayush bhavna chirag
+divya farhan gaurav geeta gopal harish harsh harshit isha ishaan ishita jatin jyoti kartik kunal lakshmi madhav mahesh manish manisha meera megha mehul mohit mukesh nandini naveen neeraj nidhi nisha nitin
+pallavi parth pranav prateek preeti radha rajesh rakesh ramesh rashmi ritika ritu riddhi rishabh rohit sachin sakshi sandeep sanjay sanya shivam shreya shruti shubham simran sneha sonali suman suresh swati
+tanvi tanya tushar utkarsh varun vidya vijay vinay vineet vivek yash`.split(/\s+/))
 
 const ERRORISH = /\b(?:error|exception|failed|failure|fatal|denied|refused|timed? ?out|not found|undefined|unable to|cannot|traceback|crash(?:ed)?|0x[0-9a-f]{4,}|status \d{3})\b/i
 
@@ -88,7 +95,7 @@ function spansIn(words: Word[]): Span[] {
     for (const m of text.matchAll(new RegExp(re.source, re.flags.replace('g', '') + 'g'))) {
       const digits = m[0].replace(/\D/g, '')
       let k = kind
-      if (kind === 'account' && luhn(digits)) k = 'card'
+      if (kind === 'account' && digits.length >= 13 && luhn(digits)) k = 'card'
       if (re === MASKED_PHONE ? m[0].replace(/[ +-]/g, '').length < 8 : kind === 'phone' && digits.length < 8) continue
       const [from, to] = wordSpan(words, m.index, m.index + m[0].length)
       if (from >= 0 && free(from, to)) taken.push({ kind: k, from, to })
@@ -98,7 +105,8 @@ function spansIn(words: Word[]): Span[] {
   words.forEach((w, i) => {
     if (!free(i, i + 1)) return
     const digits = w.text.replace(/\D/g, '').length
-    if (digits >= 8) taken.push({ kind: 'account', from: i, to: i + 1 })
+    if (w.doubt === 'contact') taken.push({ kind: 'name', from: i, to: i + 1 })
+    else if (digits >= 8) taken.push({ kind: 'account', from: i, to: i + 1 })
     else if (w.conf < 40 && /[a-z0-9]{3,}/i.test(w.text)) taken.push({ kind: 'unclear', from: i, to: i + 1 })
   })
   // Known first name, extended over a capitalised surname.
@@ -117,7 +125,7 @@ export function detect(segments: Segment[]): Region[] {
   const out: Region[] = []
   const add = (kind: Kind, words: Word[], row: number) => {
     if (!words.length) return
-    const doubt = kind === 'amount' ? words.find((w) => w.doubt)?.doubt : undefined
+    const doubt = kind === 'amount' || kind === 'name' ? words.find((w) => w.doubt)?.doubt : undefined
     out.push({ id: `r${out.length}`, kind, text: textOf(words), row, box: union(words.map((w) => w.box)), ...(doubt && { doubt }) })
   }
   let addressRows = 0
@@ -135,7 +143,14 @@ export function detect(segments: Segment[]): Region[] {
       ? above.kind : undefined
     let hint = (left && labelKind(left.words)) ?? under
     const own = labelKind(words)
+    // Delivery apps often use a status above the address instead of an address label.
+    const delivery = segments.some((s) => s.row === row - 1 && /^delivered$/i.test(textOf(s.words)) &&
+      Math.abs(s.box.x - seg.box.x) < seg.box.h * 2 && seg.box.y - s.box.y < seg.box.h * 4)
     let spans = spansIn(words)
+    if (delivery && text.includes(',') && /\d/.test(text) && !spans.some((s) => ['date', 'time', 'amount'].includes(s.kind))) hint = 'address'
+    if (words.length === 1 && ['currency', 'amount'].includes(words[0]!.doubt ?? '') && /^[-+]?\d[\d,]*(?:\.\d{1,2})?$/.test(text)) {
+      spans = [{ kind: 'amount', from: 0, to: 1 }]
+    }
 
     // "Order SC-1234" or "Name: Maya Rao" carry label and value in one segment.
     const inline = own && !left ? words.findIndex((w) => /:$/.test(w.text)) : -1

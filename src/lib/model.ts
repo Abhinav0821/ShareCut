@@ -1,6 +1,8 @@
 import type { Audience, Draft, Kind } from '../../shared/types.ts'
 import { hasRawIdentifier } from '../../shared/patterns.ts'
 
+import type { Look } from './wallpaper.ts'
+
 export interface Box { x: number; y: number; w: number; h: number }
 /** Something the device could not settle by itself, so the user is asked to look. */
 export type Doubt = 'contact' | 'currency' | 'amount' | 'message'
@@ -12,6 +14,8 @@ export interface Region {
   doubt?: Doubt
   /** Only for the artwork behind a chat: the messages and pictures it goes around. It is never covered by itself. */
   around?: Box[]
+  /** The colours of that artwork, to notice the same one behind another chat. It never leaves the device. */
+  look?: Look
 }
 
 export const union = (boxes: Box[]): Box => {

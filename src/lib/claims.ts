@@ -30,13 +30,14 @@ function withReference(d: Draft, v: Verdict): Verdict {
 }
 
 const CHARGE = /\b(?:charged|paid|payment|debited|debit|billed|card charge|upi transfer)\b/i
-const payment = (text: string) => CHARGE.test(text) && !/\b(?:subtotal|total|fee|refund|reversed|pending|failed|declined|unpaid|due)\b/i.test(text)
+const payment = (d: Draft, row: number) => !unfinished(d, row) && charge(rowText(d, row))
+const charge = (text: string) => CHARGE.test(text) && !NOT_DONE.test(text) && !/\b(?:subtotal|total|fee|refund|reversed|pending|failed|declined|unpaid|due)\b/i.test(text)
 
 const amountKey = (text: string) => text.toLowerCase().replace(/[\s,]/g, '')
 
 function doubleCharge(d: Draft): Verdict {
   const groups = new Map<string, DraftItem[]>()
-  for (const i of seen(d)) if (i.kind === 'amount' && payment(rowText(d, i.row))) {
+  for (const i of seen(d)) if (i.kind === 'amount' && payment(d, i.row)) {
     // A receipt and a statement can both show one payment, so entries only count within one file. A PDF is one record, however many pages it has.
     const key = fileOf(d, i) + ':' + amountKey(i.text!)
     const entries = groups.get(key) ?? []
@@ -77,7 +78,76 @@ export function asMoney(text: string): string {
 
 const stop = (say: string) => (say.endsWith('currency') ? say : say + '.')
 
-const NOT_DONE = /\b(?:unpaid|not paid|to be paid|pending|failed|declined|due|refund(?:ed)?|reversed)\b/i
+const DONE = String.raw`(?:paid|made|successful|completed?|processed|received|debited|credited|charged|sent|go(?:ne)? through)`
+const FAILED = new RegExp(String.raw`\b(?:fail(?:ed|ure)|declined|rejected|unsuccessful|cancell?ed|expired|timed out|bounced|unable to (?:pay|process|complete)|(?:did|was|is|has|have|could|can)(?:n['’]?t| not) (?:be |been )?${DONE}|not (?:been )?(?:successful|completed?|processed|received|debited|go(?:ne)? through))\b`, 'i')
+const PENDING = /\b(?:pending|processing|in progress|on hold|awaiting|initiated|scheduled|not (?:yet )?(?:been )?paid|yet to (?:be paid|pay)|not yet (?:completed?|received|processed|sent)|incomplete|under review)\b/i
+const REFUNDED = /\b(?:refunded|reversed|reversal|charge ?back|refund (?:has been |was |is |will be )?(?:initiated|processed|issued|completed?|credited|successful|in progress|pending|sent|on (?:its|the) way))\b/i
+const OWED = /\b(?:unpaid|to be paid|due|refund)\b/i
+const NOT_DONE = { test: (text: string) => [FAILED, PENDING, REFUNDED, OWED].some((re) => re.test(text)) }
+
+type Unfinished = 'failed' | 'pending' | 'refunded'
+const HOW: Record<Unfinished, string> = { failed: 'didn’t go through', pending: 'isn’t complete yet', refunded: 'was refunded' }
+const stateOf = (text: string): Unfinished | undefined => (REFUNDED.test(text) ? 'refunded' : FAILED.test(text) ? 'failed' : PENDING.test(text) ? 'pending' : undefined)
+/** What a status is about. An order or a delivery can fail too, and that says nothing about the money. */
+const ABOUT_MONEY = /\b(?:payments?|paid|transactions?|txn|transfer|upi|money|amount|bank|refund(?:ed)?|debit(?:ed)?|charge)\b/i
+const MAYBE = /\b(?:if|in case|when|unless|any|no|never|may|might|can be|policy|faq|help|how|why|avoid)\b/i
+
+/**
+ * Payment apps write the amount on one line and "Transaction failed" on another. A status without an amount of its own
+ * belongs to the payment nearest above it, or to all of them when it stands as a heading. The picture itself is
+ * listed too, under its number below zero.
+ */
+const known = new WeakMap<Draft, Map<number, Unfinished>>()
+function statuses(d: Draft): Map<number, Unfinished> {
+  const before = known.get(d)
+  if (before) return before
+  const out = new Map<number, Unfinished>()
+  const files = new Map<number, DraftItem[]>()
+  for (const i of seen(d)) files.set(sourceOf(i), [...(files.get(sourceOf(i)) ?? []), i])
+  for (const [image, items] of files) {
+    const rows = [...new Set(items.map((i) => i.row))].sort((a, b) => a - b)
+    const kinds = (row: number) => items.filter((i) => i.row === row)
+    const paidRows = rows.filter((r) => kinds(r).some((i) => i.kind === 'amount'))
+    const bills = paidRows.filter((r) => costRank(rowText(d, r)) % 3 === 0)
+    const lines = rows.filter((r) => !paidRows.includes(r)).map((row) => ({ row, text: kinds(row).filter((i) => i.kind !== 'date' && i.kind !== 'time').map((i) => i.text).join(' ') }))
+    const succeeded = lines.some(({ text }) => !stateOf(text) && !MAYBE.test(text) && /^(?:(?:payment|transaction|transfer|money)\s*)?(?:status\W*)?(?:is |was |has been )?(?:completed?|success(?:ful)?|paid|received|sent)(?: successfully)?\W*$/i.test(text.trim()))
+    for (const { row, text } of lines) {
+      const state = stateOf(text)
+      if (!state || MAYBE.test(text) || text.split(/\s+/).length > 14) continue
+      const bare = text.replace(/\b(?:status|on|at|is|was|has|been|the|it|this|your)\b/gi, '').match(/[\p{L}'’]+/gu) ?? []
+      if (!ABOUT_MONEY.test(text) && (bare.length > 2 || /\b(?:order|delivery|shipment|booking|ticket|item)\b/i.test(text))) continue
+      // Every payment is under way before it is done.
+      if (state === 'pending' && succeeded) continue
+      out.set(-image, state)
+      const before = bills.filter((r) => r < row).at(-1), after = bills.find((r) => r > row)
+      const single = before !== undefined && after !== undefined && row - before <= 2
+      for (const r of single ? [before] : bills) if (out.get(r) !== 'refunded') out.set(r, state)
+    }
+    // The same amount came back.
+    for (const r of paidRows) if (/\brefund(?:ed)?\b/i.test(rowText(d, r)) && !MAYBE.test(rowText(d, r))) {
+      const back = kinds(r).filter((i) => i.kind === 'amount').map((i) => amountKey(i.text!).replace(/^[+-]/, ''))
+      for (const b of bills) if (b !== r && kinds(b).some((i) => i.kind === 'amount' && back.includes(amountKey(i.text!).replace(/^[+-]/, '')))) out.set(b, 'refunded')
+    }
+  }
+  known.set(d, out)
+  return out
+}
+
+/** Why an amount is no proof of a payment, from its own line or from the status near it. */
+function unfinished(d: Draft, row: number): Unfinished | undefined {
+  const text = rowText(d, row)
+  return (/\b(?:pay|paid|payments?|transactions?|transfer(?:red)?|debited|sent|charged|refunded|reversed)\b/i.test(text) ? stateOf(text) : undefined) ?? statuses(d).get(row)
+}
+
+/** If the copy proves a payment only because its status is covered, this says what the original shows. */
+export function leftOut(original: Draft, copy: Draft, reliedOn: readonly string[]): string | undefined {
+  const rows = new Set(copy.items.filter((i) => i.kind === 'amount' && i.text !== null && reliedOn.includes(i.id)).map((i) => i.row))
+  for (const row of rows) {
+    const state = unfinished(original, row)
+    if (state && !unfinished(copy, row)) return `The original shows that this payment ${HOW[state]}. Your copy leaves that out.`
+  }
+}
+
 /** What was paid says more than what was asked for, and that says more than one part of a bill. */
 function costRank(row: string): number {
   if (/\b(?:(?:item|sub|items|basket|cart|goods)[\s-]*total|subtotal|tax(?:es)?|gst|vat|fees?|charges?|discount|coupon|saved|savings|tip|refund(?:ed)?)\b/i.test(row) && !/\b(?:grand total|total paid|amount paid)\b/i.test(row)) return 4
@@ -87,12 +157,21 @@ function costRank(row: string): number {
 }
 
 function costSplit(d: Draft): Verdict {
-  const amounts = d.items.filter((i) => i.kind === 'amount').map((i) => ({ i, rank: costRank(rowText(d, i.row)) })).sort((a, b) => a.rank - b.rank)
+  const amounts = d.items.filter((i) => i.kind === 'amount').map((i) => {
+    const rank = costRank(rowText(d, i.row)), state = i.text === null ? undefined : unfinished(d, i.row)
+    // A payment that failed says less than any total.
+    return { i, state, rank: state && !rank ? 3 : rank }
+  }).sort((a, b) => a.rank - b.rank)
+  const selected = amounts.filter(({ i }) => i.text !== null && d.evidence?.includes(i.id))
+  const bills = new Set(amounts.filter(({ rank }) => rank < 3).map(({ i }) => fileOf(d, i)))
+  if (selected.length > 1 || (!selected.length && bills.size > 1)) return {
+    satisfied: false, say: 'I can see several possible costs. Choose Keep this visible and select the amount you mean.', reliedOn: [], needs: [],
+  }
   // Several different payments are parts of one cost, so then the total says more.
   if (amounts.some((a) => a.rank === 1 || a.rank === 2) && new Set(amounts.filter((a) => !a.rank).map((a) => amountKey(a.i.text ?? ''))).size > 1) for (const a of amounts) if (!a.rank) a.rank = 3
   amounts.sort((a, b) => a.rank - b.rank)
   const best = amounts[0]
-  const chosen = amounts.find(({ i }) => i.text !== null && d.evidence?.includes(i.id))
+  const chosen = selected[0]
   const visible = amounts.filter(({ i }) => i.text !== null)
   // An item's price must not stand in for a total that is there but covered.
   if (best && best.rank < 3 && best.i.text === null && !chosen) return {
@@ -100,7 +179,9 @@ function costSplit(d: Draft): Verdict {
   }
   const pick = chosen ?? visible[0]
   if (pick) {
-    const { i: total, rank } = pick, row = seen(d).filter((i) => i.row === total.row), money = asMoney(total.text!)
+    const { i: total, rank, state } = pick
+    if (state && rank >= 3) return { satisfied: false, say: `I can see ${asMoney(total.text!).replace(' · Check currency', '')}, but this payment ${HOW[state]}.`, reliedOn: [], needs: [] }
+    const row = seen(d).filter((i) => i.row === total.row), money = asMoney(total.text!)
     const say = `${rank === 0 ? 'The amount paid is' : rank < 3 ? 'The amount is clear:' : 'I can see this amount:'} ${money}`
     return { satisfied: true, say: stop(say), reliedOn: ids(row), needs: [] }
   }
@@ -215,12 +296,20 @@ function income(d: Draft): Verdict {
 }
 
 const SENT = /\b(?:paid|payment|transfer(?:red)?|sent|debited|rent|standing order|direct debit|neft|imps|rtgs|upi)\b/i
-const isPayment = (text: string) => SENT.test(text) && !/\b(?:pending|failed|declined|unpaid|due|refund|reversed|total)\b/i.test(text)
+const isPayment = (text: string) => SENT.test(text) && !NOT_DONE.test(text) && !/\b(?:pending|failed|declined|unpaid|due|refund|reversed|total)\b/i.test(text)
 function paid(d: Draft): Verdict {
-  const entries = seen(d).filter((i) => i.kind === 'amount' && isPayment(rowText(d, i.row)))
+  const entries = seen(d).filter((i) => i.kind === 'amount' && isPayment(rowText(d, i.row)) && !unfinished(d, i.row))
   const rows = [...new Set(entries.map((i) => i.row))]
+  const stopped = seen(d).filter((i) => i.kind === 'amount' && SENT.test(rowText(d, i.row))).map((i) => unfinished(d, i.row)).find((x) => x)
+  // Shops write the total on one line and "Paid via UPI" on another.
+  const totals = seen(d).filter((i) => i.kind === 'amount' && costRank(rowText(d, i.row)) === 1 && !NOT_DONE.test(rowText(d, i.row)) && !statuses(d).has(-sourceOf(i)))
+  const marks = seen(d).filter((i) => i.kind === 'text' && totals.some((t) => sourceOf(t) === sourceOf(i)) && /\bpaid (?:via|by|using|with|through|online|in full)\b/i.test(i.text!) && !NOT_DONE.test(i.text!) && !MAYBE.test(i.text!))
+  if (!rows.length && !stopped && totals.length === 1 && marks.length) return withOwner(d, {
+    satisfied: true, say: stop(`This bill is marked as paid: ${asMoney(totals[0]!.text!)}`),
+    reliedOn: ids([...seen(d).filter((i) => i.row === totals[0]!.row && ['text', 'amount'].includes(i.kind)), marks[0]!]), needs: [],
+  }, totals)
   if (!rows.length) return withOwner(d, {
-    satisfied: false, say: 'I can’t see a completed payment.', reliedOn: [],
+    satisfied: false, say: stopped ? `I can see a payment, but it ${HOW[stopped]}.` : 'I can’t see a completed payment.', reliedOn: [],
     needs: covered(d, 'amount').filter((i) => SENT.test(rowText(d, i.row))).map((i) => ({ id: i.id, why: 'it may be the payment' })),
   })
   if (rows.length > 1) return { satisfied: false, say: `I can see ${rows.length} payments. Choose Keep this visible and tap the one you mean.`, reliedOn: [], needs: [] }
@@ -249,6 +338,8 @@ const STOP = new Set('that this they them with from have been were what when whe
 
 /** For a claim in the user's own words, the device can only follow keywords, and says so. */
 export function judgeCustom(d: Draft): Verdict {
+  const stopped = SENT.test(d.claim) && !NOT_DONE.test(d.claim) ? [...statuses(d).values()][0] : undefined
+  if (stopped) return { satisfied: false, say: `I can see a payment, but it ${HOW[stopped]}.`, reliedOn: [], needs: [] }
   const words = d.claim.toLowerCase().match(/[\p{L}\d]{3,}/gu)?.filter((w) => !STOP.has(w)) ?? []
   const hits = seen(d).filter((i) => words.some((w) => i.text!.toLowerCase().includes(w.slice(0, 6))))
   return hits.length
@@ -266,7 +357,7 @@ export function guessClaim(regions: Region[], pdf = false): string {
   if (regions.some((r) => r.kind === 'error')) return 'error'
   const amounts = regions.filter((r) => r.kind === 'amount')
   const rows = new Map(amounts.map((a) => [a.id, regions.filter((r) => r.row === a.row).map((r) => r.text).join(' ')]))
-  const charges = amounts.filter((a) => payment(rows.get(a.id)!)).map((a) => sourceOf(a) + ':' + amountKey(a.text))
+  const charges = amounts.filter((a) => charge(rows.get(a.id)!)).map((a) => sourceOf(a) + ':' + amountKey(a.text))
   if (new Set(charges).size < charges.length) return 'double'
   return amounts.length >= 3 || amounts.some((a) => /total|each|owe/i.test(rows.get(a.id)!)) ? 'cost' : 'said'
 }

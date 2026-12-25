@@ -10,7 +10,7 @@ import { negotiate, relevant, suggestCovers, type Round } from '../lib/negotiate
 import { readImage, warmUp } from '../lib/ocr.ts'
 import { findPictures, overlaps } from '../lib/pictures.ts'
 import { firstReading, screenRegions } from '../lib/screen.ts'
-import { compareExport, readCopy, renderShared, type ExportCheck } from '../lib/render.ts'
+import { compareExport, readCopy, renderShared, samePixels, type ExportCheck } from '../lib/render.ts'
 import { LockedPdf, LongPdf, MAX_PAGES, isPdf, openPdf } from '../lib/pdf/open.ts'
 import { MAX_FILES, fileNumbers, isChat, pageNames, type PdfInfo, type SetFile } from '../lib/fileset.ts'
 import { chatPages } from '../lib/chat.ts'
@@ -514,7 +514,11 @@ export function useShareCut() {
           const after = shot?.files?.[page.file]?.kind === 'chat' ? wordsLeft(page.regions, covered) : await readCopy(page.image, page.regions, covered, edit.keepOnly)
           const checked = compareExport(after, page.regions, covered, answers.verdict.reliedOn, kept(edit), originalOf(shot, page.number) ?? firstReading(page.image))
           result.leaked.push(...checked.leaked.filter((r) => !result.leaked.includes(r)))
-          result.lost.push(...checked.lost)
+          for (const r of checked.lost) {
+            if (edit.keepOnly && r.kind === 'text' && !covered.has(r.id) && samePixels(page.image, page.output, r)) {
+              result.pixelsOnly = true
+            } else result.lost.push(r)
+          }
           result.missed.push(...checked.missed.map((r) => ({ ...r, image: page.number, doubt: 'contact' as const })))
         }
         if (live) setCheck(result)

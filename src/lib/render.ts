@@ -63,6 +63,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 export interface ExportCheck {
   leaked: Region[]; lost: Region[]
+  pixelsOnly?: boolean
   /** Private details that only this second reading noticed. */
   missed: Region[]
 }
@@ -130,6 +131,17 @@ export async function readCopy(image: HTMLCanvasElement, regions: Region[], hidd
   copy.width = copy.height = 0
   readings.set(image, { key, after })
   return after
+}
+
+/** A cropped message can be too short for OCR. Check the actual pixels against the source. */
+export function samePixels(original: HTMLCanvasElement, copy: HTMLCanvasElement, region: Region): boolean {
+  const { x, y, w, h } = region.box
+  const left = Math.floor(x), top = Math.floor(y)
+  const width = Math.ceil(x + w) - left, height = Math.ceil(y + h) - top
+  if (width <= 0 || height <= 0 || left < 0 || top < 0 || left + width > original.width || top + height > original.height) return false
+  const pixels = (c: HTMLCanvasElement) => c.getContext('2d')!.getImageData(left, top, width, height).data
+  const before = pixels(original), after = pixels(copy)
+  return before.every((v, i) => v === after[i])
 }
 
 /** A finished page of a PDF as a JPEG. The canvas is let go at once, because ten of them are too much for a phone. */

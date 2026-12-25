@@ -87,6 +87,7 @@ export function DocumentEditor({ shot }: { shot: Shot }) {
         {showSource && <canvas ref={original} aria-label="Original document" />}
         <h2>What do you need to show?</h2>
         <div className="fields">
+          {segments.some((s) => s.words.some((w) => /^X{3,}$/i.test(w.text))) && <p>Fields marked XXXX are missing and cannot be selected.</p>}
           {fields.map((f) => <button key={f.id} aria-pressed={selected.has(f.id)} onClick={() => {
             const next = new Set(selected)
             if (!next.delete(f.id)) next.add(f.id)
