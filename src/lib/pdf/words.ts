@@ -169,6 +169,8 @@ const shared = (a: Box, b: Box) =>
 /** How much of `a` lies inside `b`. */
 const inside = (a: Box, b: Box) => shared(a, b) / Math.max(1, a.w * a.h)
 
+const STAMP = /^(?:confidential|draft|copy|sample|specimen|original|duplicate|void|paid|internal|do|not|for|use|only|private)$/i
+
 /** Sorts the file's words into those a reader can see and those that are only in the file. `read` is what OCR made of the page. */
 export function sift(words: readonly FileWord[], shown: Pixels, without: Pixels, read: readonly Word[]): { visible: Word[]; hidden: HiddenWord[] } {
   const ink = inkOf(shown, without)
@@ -218,6 +220,10 @@ export function sift(words: readonly FileWord[], shown: Pixels, without: Pixels,
     }
     if (confirmed(w)) continue
     buried.add(w)
+    // A watermark runs across many small words. They can't cover it, and a plain stamp gives nothing away.
+    const across = different.filter((o) => o.box.w * o.box.h < w.box.w * w.box.h * 0.4)
+    const covered = across.reduce((n, o) => n + shared(w.box, o.box), 0) / (w.box.w * w.box.h)
+    if (across.length === different.length && covered < 0.4) { if (!STAMP.test(w.text)) hidden.push({ word: w, how: 'overlap' }); continue }
     hidden.push({ word: w, how: different.some(confirmed) ? 'box' : 'overlap' })
   }
 

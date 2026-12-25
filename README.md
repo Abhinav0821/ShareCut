@@ -164,7 +164,7 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 - The PDF check compares pictures of the page, so very unusual files can fool it. It does not look for scripts, and it checks only the pages you open. Up to three earlier versions are compared, by their text and not their pictures.
 - In a mixed set, the device rules compare labelled facts (job, workplace, start date), shared references and duty rosters. Links put in other words need Gemini, and a mixed review makes more Gemini calls than a single picture.
 - Gemini checks up to 600 pieces of text at once. For more than that, leave out the pages you don't need or use the on-device rules.
-- Faces and photos are covered as whole areas when detected, and grey images can be missed.
+- Faces and photos are covered as whole areas when detected, and grey images can be missed. QR codes and barcodes are covered too, but one with a decorated or dark design can be missed.
 - With a claim in your own words, the on-device Recipient can only match keywords.
 
 ## Layout

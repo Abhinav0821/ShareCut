@@ -1,3 +1,4 @@
+import { findCodes } from './codes.ts'
 import type { Box, Region } from './model.ts'
 
 /** Finds photo-like areas (avatars, maps, thumbnails) that OCR cannot read and therefore cannot vouch for. With an `area`, only inside it. */
@@ -42,6 +43,15 @@ export function findPictures(image: HTMLCanvasElement, regions: Region[], area?:
     })
   }
   return found
+}
+
+/** The words of a page together with its pictures and codes. What OCR read inside a code is noise. */
+export function withPictures(image: HTMLCanvasElement, words: Region[]): { words: Region[]; pictures: Region[] } {
+  const codes = findCodes(image.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, image.width, image.height))
+  const kept = words.filter(({ box: b }) => !codes.some((c) => b.x + b.w / 2 > c.x && b.x + b.w / 2 < c.x + c.w && b.y + b.h / 2 > c.y && b.y + b.h / 2 < c.y + c.h))
+  const pictures = findPictures(image, kept).filter((p) => !codes.some((c) => c.x <= p.box.x && c.y <= p.box.y && c.x + c.w >= p.box.x + p.box.w && c.y + c.h >= p.box.y + p.box.h))
+  const at = (i: number) => ({ id: `p${i}`, row: 4000 + i })
+  return { words: kept, pictures: [...pictures, ...codes.map((box): Region => ({ id: '', row: 0, kind: 'picture', text: 'picture', box }))].map((p, i) => ({ ...p, ...at(i) })) }
 }
 
 export const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h

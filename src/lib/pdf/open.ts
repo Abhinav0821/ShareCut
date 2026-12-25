@@ -188,6 +188,9 @@ const linesOf = async (doc: PDFDocumentProxy) => {
   return lines
 }
 
+/** What programs write when nobody filled in a detail. */
+const UNSET = /^(?:\(?(?:anonymous|untitled|unspecified|unknown|none)\)?|about:blank)$/i
+
 /** Things that belong to the file and not to a page. */
 async function readFileDetails(doc: PDFDocumentProxy, bytes: Uint8Array<ArrayBuffer>, password?: string) {
   const { info, metadata } = await doc.getMetadata().catch(() => ({ info: {}, metadata: null })) as { info: Record<string, unknown>; metadata: { get(k: string): unknown } | null }
@@ -195,11 +198,12 @@ async function readFileDetails(doc: PDFDocumentProxy, bytes: Uint8Array<ArrayBuf
     const v = info[key] || metadata?.get(xmp)
     return (Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : '').trim()
   }
-  const custom = Object.entries((info.Custom ?? {}) as Record<string, unknown>).filter(([, v]) => typeof v === 'string' && v.trim()) as [string, string][]
+  const extra = info.Custom
+  const custom = (extra instanceof Map ? [...extra] : Object.entries(extra ?? {})).filter(([, v]) => typeof v === 'string' && v.trim()) as [string, string][]
   const about = ([
     ['Author', from('Author', 'dc:creator')], ['Title', from('Title', 'dc:title')], ['Subject', from('Subject', 'dc:description')],
     ['Keywords', from('Keywords', 'pdf:keywords')], ['Made with', from('Creator', 'xmp:creatortool')], ...custom,
-  ] as [string, string][]).filter(([, v]) => v).map(([k, v]): [string, string] => [k, v.slice(0, 200)])
+  ] as [string, string][]).filter(([, v]) => v && !UNSET.test(v)).map(([k, v]): [string, string] => [k, v.slice(0, 200)])
 
   const leaks: Leak[] = []
   const files = await doc.getAttachments().catch(() => null)

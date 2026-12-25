@@ -4,7 +4,7 @@ import { FIRST_NAMES, detect } from './detect.ts'
 import { union, type Box, type Region, type Segment, type Word } from './model.ts'
 import { recheckMoney } from './money.ts'
 import { layout, readImage, readLine } from './ocr.ts'
-import { findPictures, overlaps } from './pictures.ts'
+import { findPictures, overlaps, withPictures } from './pictures.ts'
 import { lookOf } from './wallpaper.ts'
 
 /** Where the words of a chat are. The finished copy is read back in the same places, without the artwork. */
@@ -39,9 +39,8 @@ export async function screenRegions(image: HTMLCanvasElement, raw: Segment[]): P
   }
   if (chat) return chatRegions(image, px, raw, chat)
   firstReadings.set(image, raw)
-  const words = detect(await recheckMoney(image, maskedDigits(px, raw)))
-  if (!words.length) return []
-  const pictures = findPictures(image, words)
+  const { words, pictures } = withPictures(image, detect(await recheckMoney(image, maskedDigits(px, raw))))
+  if (!words.length && !pictures.length) return []
   const actions = await orderButtons(image, px, words, pictures)
   return customerPictures(px, [...words, ...pictures.filter((p) => !actions.some((b) => covers(b, p.box)))])
 }

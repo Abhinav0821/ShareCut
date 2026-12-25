@@ -20,6 +20,8 @@ const PATTERNS: [Kind, RegExp][] = [
   ['account', UPI],
   ['username', /(?:\/Users\/|\/home\/|C:\\Users\\)[^\s/\\]+\S*/i],
   ['link', /\bhttps?:\/\/\S+|\bwww\.\S+/i],
+  // A profile address names a person as surely as the name does, and is usually printed without https.
+  ['username', /(?<![\w@])(?:[a-z]{2,3}\.|m\.)?(?:linkedin|github|gitlab|instagram|facebook|fb|twitter|x|t|wa|threads|behance|medium|telegram)\.(?:com|me|net)\/[\w@+][\w.@%+\/-]*/i],
   ['username', /(?<!\S)@[a-z][\w.]{2,}/i],
   ['ip', /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/],
   ['card', /\b\d{4}[ -]?(?:[xX*•·●.]{2,4}[ -]?){2}\d{4}\b/],
@@ -47,6 +49,10 @@ const PATTERNS: [Kind, RegExp][] = [
 const LABELS: [Kind, RegExp][] = [
   ['address', /^(?:deliver(?:y|ed|ing)?\s*(?:to|address)|ship(?:ping|ped)?\s*(?:to|address)|billing address|address|drop(?:-| )?off)\b/i],
   ['name', /^(?:name|customer|account holder|passenger|patient|recipient|courier|driver|rider|cardholder|bill(?:ed)? to)\b/i],
+  ['name', /^(?:(?:full|first|last|given|middle|father(?:['’]s)?|mother(?:['’]s)?|spouse|employee|applicant|student|guest|candidate|tenant|landlord|owner|beneficiary|payee|nominee|contact|consumer|account)(?:['’]s)?\s+name\b|(?:applicant|employee|tenant|landlord|guest|candidate|beneficiary|payee|nominee|consignee|sold to|served by|issued to)\s*(?::|$))/i],
+  // PDFs carry their own text, so Hindi labels can be recognised there even though OCR reads English only.
+  ['name', /^नाम\s*(?::|$)/],
+  ['address', /^पता\s*(?::|$)/],
   ['phone', /^(?:phone|mobile|tel|contact|call)\b/i],
   ['tracking', /^tracking\b/i],
   ['order', /^(?:order(?!\s+(?:details|delivered|placed|total|summary|status)\b)|booking|reference|ref|invoice|ticket|transaction|confirmation|receipt)\s*(?:id|no|number|ref|code|#)?\b/i],
@@ -173,6 +179,8 @@ export function detect(segments: Segment[]): Region[] {
       const loose = ['order', 'place', 'name', 'account'].includes(hint) && spans.some((s) => ['amount', 'date', 'time'].includes(s.kind))
       if (!strong && !loose) spans = [{ kind: hint, from: 0, to: words.length }]
     } else if (addressRows && !own && !spans.some((s) => ['amount', 'time', 'date', 'phone'].includes(s.kind)) &&
+      // A whole account or order number below an address is not a line of it.
+      !spans.some((s) => ['account', 'card', 'order', 'tracking', 'email'].includes(s.kind) && s.to - s.from === words.length) &&
       (/\d/.test(text) || /,/.test(text))) {
       spans = [{ kind: 'address', from: 0, to: words.length }]
       addressRows = Math.max(addressRows, 2)

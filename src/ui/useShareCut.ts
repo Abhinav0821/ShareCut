@@ -8,7 +8,7 @@ import { loadImage } from '../lib/load.ts'
 import { firstPass, toDraft, type Box, type Region, type Segment } from '../lib/model.ts'
 import { negotiate, relevant, suggestCovers, type Round } from '../lib/negotiate.ts'
 import { readImage, warmUp } from '../lib/ocr.ts'
-import { findPictures, overlaps } from '../lib/pictures.ts'
+import { overlaps, withPictures } from '../lib/pictures.ts'
 import { firstReading, screenRegions } from '../lib/screen.ts'
 import { compareExport, readCopy, renderShared, samePixels, type ExportCheck } from '../lib/render.ts'
 import { LockedPdf, LongPdf, MAX_PAGES, isPdf, openPdf } from '../lib/pdf/open.ts'
@@ -60,7 +60,7 @@ async function readForSet(file: Blob, room: number, people: number, progress: (n
   if (await isPdf(file)) {
     try {
       const { pages, first, total, report } = await openPdf(file, { room }, (n) => progress(n), wanted)
-      const regions = markBalances(pages.map((p) => { const words = detect(p.segments); return [...words, ...findPictures(p.image, words)] }))
+      const regions = markBalances(pages.map((p) => { const { words, pictures } = withPictures(p.image, detect(p.segments)); return [...words, ...pictures] }))
       return { file: { kind: 'pdf', count: pages.length, pdf: { pages: pages.map(({ read, paper }) => ({ read, paper })), first, total, report } }, images: pages.map((p) => p.image), regions }
     } catch (e) {
       if (e instanceof LockedPdf) throw new Error('One PDF has a password. Open that PDF first, then add the other files to it.')
@@ -145,7 +145,7 @@ export function useShareCut() {
         show({ images: [page.image], regions: [], document: page.segments })
         return
       }
-      const regions = joinPages(markBalances(pages.map((p) => { const words = detect(p.segments); return [...words, ...findPictures(p.image, words)] })))
+      const regions = joinPages(markBalances(pages.map((p) => { const { words, pictures } = withPictures(p.image, detect(p.segments)); return [...words, ...pictures] })))
       if (!regions.length && !report.leaks.length) throw new Error('I couldn’t find anything to read in this PDF.')
       show({ images: pages.map((p) => p.image), regions, pdf: { pages: pages.map(({ read, paper }) => ({ read, paper })), first, total, report } })
     } catch (e) {
