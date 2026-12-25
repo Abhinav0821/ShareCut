@@ -9,6 +9,7 @@ import { firstPass, toDraft, type Box, type Region, type Segment } from '../lib/
 import { negotiate, relevant, suggestCovers, type Round } from '../lib/negotiate.ts'
 import { readImage, warmUp } from '../lib/ocr.ts'
 import { findPictures, overlaps } from '../lib/pictures.ts'
+import { firstReading, screenRegions } from '../lib/screen.ts'
 import { compareExport, readCopy, renderShared, type ExportCheck } from '../lib/render.ts'
 import { LockedPdf, LongPdf, MAX_PAGES, isPdf, openPdf } from '../lib/pdf/open.ts'
 import { MAX_FILES, fileNumbers, isChat, pageNames, type PdfInfo, type SetFile } from '../lib/fileset.ts'
@@ -44,9 +45,9 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const readShot = async (image: HTMLCanvasElement, progress: (n: number) => void, isDocument = false): Promise<Shot> => {
   const segments = await readImage(image, progress)
   if (isDocument || documentType(segments) !== 'Other ID or document') return { images: [image], regions: [], document: segments }
-  const words = detect(segments)
-  if (!words.length) throw new Error('I couldn’t find readable text. Try a clearer screenshot.')
-  return { images: [image], regions: [...words, ...findPictures(image, words)] }
+  const regions = await screenRegions(image, segments)
+  if (!regions.length) throw new Error('I couldn’t find readable text. Try a clearer screenshot.')
+  return { images: [image], regions }
 }
 
 /** Reads one file of a set. A chat has its people replaced before anything else sees it. */
@@ -442,6 +443,27 @@ export function useShareCut() {
     for (const each of [id, ...same]) hidden.add(each)
     void apply({ ...edit, hidden, locked: new Set([...edit.locked, id, ...same]) })
   }, [edit, apply, restored, shot])
+  /** The user looked at something the device was unsure of. */
+  const settle = useCallback((id: string, answer: { cover: boolean } | { text: string } | { sign: string }) => {
+    const asked = edit.regions.find((r) => r.id === id)
+    if (!asked) return
+    // One bill has one currency, so a single answer settles every amount on the same picture.
+    const about = 'sign' in answer ? edit.regions.filter((r) => r.doubt === 'currency' && sourceOf(r) === sourceOf(asked)).map((r) => r.id) : [id]
+    const regions = edit.regions.map((r) => {
+      if (!about.includes(r.id)) return r
+      const { doubt: _, ...rest } = r
+      return 'sign' in answer ? { ...rest, text: answer.sign + r.text } : 'text' in answer ? { ...rest, text: answer.text } : rest
+    })
+    const hidden = new Set(edit.hidden), locked = new Set(edit.locked)
+    if ('cover' in answer) { locked.add(id); if (answer.cover) hidden.add(id); else hidden.delete(id) }
+    void apply({ ...edit, regions, hidden, locked })
+  }, [edit, apply])
+  /** Shows or hides the artwork behind a chat. */
+  const setWallpaper = useCallback((ids: string[], hide: boolean) => {
+    const hidden = new Set(edit.hidden)
+    for (const id of ids) if (hide) hidden.add(id); else hidden.delete(id)
+    void apply({ ...edit, hidden, locked: new Set([...edit.locked, ...ids]) })
+  }, [edit, apply])
   const togglePage = useCallback((page: number) => {
     const out = new Set(edit.out)
     if (out.delete(page)) return void apply({ ...edit, out })
@@ -486,13 +508,14 @@ export function useShareCut() {
     let live = true
     const t = setTimeout(async () => {
       try {
-        const result: ExportCheck = { leaked: [], lost: [] }
+        const result: ExportCheck = { leaked: [], lost: [], missed: [] }
         for (const page of pages.filter((p) => !p.skipped)) {
           if (!live) return
           const after = shot?.files?.[page.file]?.kind === 'chat' ? wordsLeft(page.regions, covered) : await readCopy(page.image, page.regions, covered, edit.keepOnly)
-          const checked = compareExport(after, page.regions, covered, answers.verdict.reliedOn, kept(edit), originalOf(shot, page.number))
+          const checked = compareExport(after, page.regions, covered, answers.verdict.reliedOn, kept(edit), originalOf(shot, page.number) ?? firstReading(page.image))
           result.leaked.push(...checked.leaked.filter((r) => !result.leaked.includes(r)))
           result.lost.push(...checked.lost)
+          result.missed.push(...checked.missed.map((r) => ({ ...r, image: page.number, doubt: 'contact' as const })))
         }
         if (live) setCheck(result)
       } catch { if (live) setCheck('failed') }
@@ -504,7 +527,7 @@ export function useShareCut() {
     shot, reading, progress, stage, question, openPdfFile, togglePage, regions: kept(edit), tooMany: kept(edit).length > MAX_ITEMS, error, setError, audience, setAudience, claimId, setClaimId, ownWords, setOwnWords, claim,
     gemini, useGemini, setUseGemini, asking, edit, covered, pages, answers, rounds, edited, check,
     selectEvidence, hidePrivate, resetSelection, evaluate, restored, applySuggestion,
-    canUndo: undo.length > 0, openFile, openPair, openSet, addFiles, addSecond, removeSecond, openSample, close, start, toggle, drawCover, stepBack,
+    canUndo: undo.length > 0, openFile, openPair, openSet, addFiles, addSecond, removeSecond, openSample, close, start, toggle, settle, setWallpaper, drawCover, stepBack,
   }
 }
 
@@ -514,7 +537,7 @@ export function effective({ regions, hidden }: Pick<Edit, 'regions' | 'hidden'>)
   if (!boxes.length) return hidden
   const out = new Set(hidden)
   for (const r of regions) {
-    if (r.kind === 'manual') continue
+    if (r.kind === 'manual' || r.around) continue
     if (boxes.some((manual) => sourceOf(manual) === sourceOf(r) && overlaps(manual.box, r.box))) out.add(r.id)
   }
   return out

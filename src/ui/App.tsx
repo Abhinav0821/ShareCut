@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Audience, Finding } from '../../shared/types.ts'
 import { CLAIMS } from '../lib/claims.ts'
-import { KIND_LABEL, toDraft } from '../lib/model.ts'
-import { renderShared, stackPictures, toBlob, toJpeg } from '../lib/render.ts'
+import { KIND_LABEL, toDraft, type Region } from '../lib/model.ts'
+import { pad, renderShared, stackPictures, toBlob, toJpeg } from '../lib/render.ts'
 import { Recipient, Stranger, type Mood } from './Faces.tsx'
 import { DocumentEditor } from './DocumentEditor.tsx'
 import { Landing } from './Landing.tsx'
 import { Sheet } from './Sheet.tsx'
+import { ASK, DoubtReview } from './DoubtReview.tsx'
 import { TogetherReview } from './TogetherReview.tsx'
 import { acrossImages, sourceOf } from '../lib/together.ts'
 import { MAX_PAGES, copyIsClean } from '../lib/pdf/open.ts'
@@ -34,6 +35,9 @@ export function App() {
   const [note, setNote] = useState('')
   const [dropping, setDropping] = useState(false)
   const [link, setLink] = useState<Finding>()
+  const [doubt, setDoubt] = useState<Region>()
+  /** Details that the second reading noticed and the user is happy to show. */
+  const [fine, setFine] = useState<ReadonlySet<string>>(NONE)
   const consent = useRef<HTMLDialogElement>(null)
   const explanation = useRef<HTMLDialogElement>(null)
   const [why, setWhy] = useState<string>()
@@ -106,11 +110,11 @@ export function App() {
     // After adding a file, turn to it.
     const old = before.current
     const grown = old && shot && old.images[0] === shot.images[0] && shot.images.length > old.images.length
-    setCurrent(grown ? old.images.length + 1 : 1); setInside(undefined); setSaving(false); setReady(undefined)
+    setCurrent(grown ? old.images.length + 1 : 1); setInside(undefined); setSaving(false); setReady(undefined); setFine(NONE)
     before.current = shot
   }, [shot])
   useEffect(() => { setDrawing(false); setSelecting(false); setTools(false); setNote(''); setView(undefined); setFocus(undefined) }, [shot, s.claim, s.audience, s.useGemini])
-  useEffect(() => { setNote(''); setFocus(undefined); setPreview(undefined); setWhy(undefined); setLink(undefined) }, [s.edit])
+  useEffect(() => { setNote(''); setFocus(undefined); setPreview(undefined); setWhy(undefined); setLink(undefined); setDoubt(undefined) }, [s.edit])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setDrawing(false); setSelecting(false); setTools(false) }
@@ -130,6 +134,7 @@ export function App() {
   const clues = useMemo(() => new Set(focus !== undefined ? findings[focus]?.clues : findings.flatMap((f) => f.clues)), [findings, focus])
   const byId = useMemo(() => new Map(s.edit.regions.map((r) => [r.id, r])), [s.edit.regions])
 
+  const turnToPage = (page: number) => { if (paged) setCurrent(page) }
   /** Turns to the page that a region is on. */
   const turnTo = (id?: string) => { const at = id && paged && byId.get(id); if (at) setCurrent(sourceOf(at)) }
 
@@ -166,6 +171,11 @@ export function App() {
   const selectedConflict = s.regions.find((r) => selectedRows.has(r.row) && !s.covered.has(r.id) &&
     ['link', 'secret', 'phone', 'address', 'email', 'account', 'card', 'name', 'username', 'ip', 'tracking', 'order'].includes(r.kind))
   const check = s.check === 'failed' ? undefined : s.check
+  const missed = (check?.missed ?? []).filter((r) => !fine.has(sourceOf(r) + r.text))
+  const order = Object.keys(ASK)
+  const doubts = [...missed, ...s.regions.filter((r) => r.doubt && !(s.edit.keepOnly && s.covered.has(r.id)))].sort((a, b) => order.indexOf(a.doubt!) - order.indexOf(b.doubt!) || Number(!!s.answers?.verdict.reliedOn.includes(b.id)) - Number(!!s.answers?.verdict.reliedOn.includes(a.id)))
+  const unsure = !s.asking && !s.reading && view === undefined ? doubts[0] : undefined
+  const askAbout = unsure && <button className="risk" onClick={() => { turnToPage(sourceOf(unsure)); setDoubt(unsure) }}>{ASK[unsure.doubt!].label}</button>
   const checked = check && !check.leaked.length && !check.lost.length && s.answers?.verdict.satisfied
   const picture = () => paired ? stackPictures(s.pages[0]!.output, s.pages[1]!.output) : s.pages[0]!.output
   const filename = pdf ? 'sharecut.pdf' : paired ? 'sharecut-together.png' : 'sharecut.png'
@@ -241,8 +251,8 @@ export function App() {
       setNote('Review the final copy before exporting.')
       return
     }
-    if (issue || review || selectedConflict) {
-      const message = [issue, ...(s.answers?.findings.map((f) => f.claim) ?? []), selectedConflict && 'Your selection includes private information.'].filter(Boolean).join(' ')
+    if (issue || review || selectedConflict || doubts.length) {
+      const message = [issue, ...(s.answers?.findings.map((f) => f.claim) ?? []), selectedConflict && 'Your selection includes private information.', ...new Set(doubts.map((r) => ASK[r.doubt!].warning))].filter(Boolean).join(' ')
       if (!window.confirm(message + ' Export this copy anyway?')) return
     }
     setSaving(true)
@@ -280,6 +290,8 @@ export function App() {
     check.lost.length ? 'Some evidence could not be read back.' :
     checked ? paged || paired ? `${whatWasChecked()} The evidence matches.` : 'Read back: the evidence matches.' : 'This copy may not prove your point yet.'
 
+  const wallpapers = s.pages.filter((p) => !paged || p.number === current).flatMap((p) => p.regions.filter((r) => r.around).map((r) => r.id))
+  const plain = wallpapers.every((id) => s.covered.has(id))
   const selection = (
     <div className="selection-tools">
       <button aria-pressed={selecting} disabled={s.asking || s.reading} onClick={() => {
@@ -289,6 +301,7 @@ export function App() {
         setSelecting(false); setView(undefined)
         s.resetSelection()
       }}>Reset selection</button>}
+      {wallpapers.length > 0 && !s.edit.keepOnly && !selecting && <button aria-pressed={plain} disabled={s.asking || s.reading} onClick={() => { setView(undefined); s.setWallpaper(wallpapers, !plain) }}>{plain ? 'Show wallpaper' : 'Hide wallpaper'}</button>}
     </div>
   )
 
@@ -377,7 +390,9 @@ export function App() {
             <h2>Stranger</h2>
             {s.asking && !shown && <p>Looking for a way in…</p>}
             {waiting && <p>{view === -1 ? 'If you sent this one, I’d have everything.' : 'Let’s see what you’ve left me.'}</p>}
-            {shown && view !== -1 && !findings.length && <><p>I found no more clues.</p><p className="aside">Review the copy before you share it.</p></>}
+            {shown && view !== -1 && !findings.length && (unsure
+              ? <><p>{ASK[unsure.doubt!].stranger}</p><p>{askAbout}</p></>
+              : <><p>I found no more clues.</p><p className="aside">Review the copy before you share it.</p></>)}
             {findings.length > 0 && (
               <>
                 <p>{view === undefined && !s.asking && !s.edited ? 'These details are still visible:' : 'Here’s what I can tell:'}</p>
@@ -412,6 +427,7 @@ export function App() {
         <footer className="bar">
           <div className="status">
             <p role="status" className={s.error || s.check === 'failed' || check?.leaked.length || check?.lost.length ? 'warn' : ''}>{s.error || note || checkLine}</p>
+            {askAbout}
             {links.length > 0 && !s.asking && !s.reading && <button className="risk" onClick={() => setLink(links[0])}>Connected clues · Review</button>}
             {!links.length && (visibleRisk || selectedConflict) && !s.asking && <button className="risk" onClick={() => {
               setView(undefined)
@@ -433,6 +449,13 @@ export function App() {
       </main>
 
       {ready && <SaveFiles files={ready} left={(files?.length ?? 0) - ready.length} onClose={() => setReady(undefined)} />}
+      {doubt && <DoubtReview key={doubt.id} region={doubt} image={shot.images[sourceOf(doubt) - 1]!} covered={s.covered.has(doubt.id)} onClose={() => setDoubt(undefined)}
+        onAnswer={(answer) => {
+          setDoubt(undefined)
+          if (!missed.includes(doubt)) s.settle(doubt.id, answer)
+          else if ('cover' in answer && answer.cover) s.drawCover(pad(doubt), sourceOf(doubt))
+          else setFine(new Set([...fine, sourceOf(doubt) + doubt.text]))
+        }} />}
       {link && s.answers && <TogetherReview finding={link} pages={s.pages} hidden={s.covered} verdict={s.answers.verdict}
         onClose={() => setLink(undefined)} onCover={(id) => { setLink(undefined); setView(undefined); setSelecting(false); s.applySuggestion(id, approved) }} />}
       <dialog ref={consent} aria-labelledby="consent-title">

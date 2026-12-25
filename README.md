@@ -89,12 +89,12 @@ ShareCut negotiates between them:
 
 ![Architecture](docs/architecture.svg)
 
-1. **Read.** Tesseract runs in the browser. A detector places every word it reads in one labelled region: name, address, order number, amount, error and so on. Photo-like areas are flagged too, because OCR cannot vouch for them.
+1. **Read.** Tesseract runs in the browser. A detector places every word it reads in one labelled region: name, address, order number, amount, error and so on. Photo-like areas are flagged too, because OCR cannot vouch for them. In a chat, the messages, the contact and sent photos are found by their shapes, so wallpaper is not mistaken for a photo; **Hide wallpaper** removes it. A name next to a phone number is covered, even if the number is already partly masked. Currency signs are compared by shape, because the OCR data has no ₹.
 2. **First pass.** Identifiers are covered on the device, depending on the audience, before any referee looks.
 3. **Attack and judge.** Both referees answer at the same time.
 4. **Probe.** For each inference, ShareCut covers one suspected clue and attacks again. If the inference disappears, that clue was the cause. It then picks the cheapest set of cuts that works, and never cuts something the proof relies on.
 5. **Repeat** for up to four rounds, then hand back any cut that proved unnecessary.
-6. **Read back.** The finished image is read again to check that the proof is legible and that no covered identifier can still be read elsewhere in the picture.
+6. **Read back.** The finished image is read again to check that the proof is legible and that no covered identifier can still be read elsewhere in the picture. Anything still uncertain, such as an unreadable contact, currency sign or message, is shown next to the copy button with a close-up to check.
 
 If the proof itself is revealing, such as an order number support needs, ShareCut says so and leaves the choice to you. A referee can never uncover a name, address, phone number, card or key.
 
@@ -157,6 +157,7 @@ To deploy on Render, create a Blueprint from this repository. `render.yaml` hold
 
 - A clean result means *our* Stranger found nothing. It is not a guarantee.
 - OCR is English only and can miss faint, tiny or decorative text. Text it misses is not covered, so look before you send.
+- Chats are recognised by flat bubbles with a time in them. Bubbles with gradients, or without times, are read like any other picture.
 - ShareCut Text reads English. Its meaning check knows common function words and will miss sarcasm, idiom and subtle shifts, so read the result once. Nicknames and unusual names may need a tap.
 - The PDF check compares pictures of the page, so very unusual files can fool it. It does not look for scripts, and it checks only the pages you open. Up to three earlier versions are compared, by their text and not their pictures.
 - In a mixed set, the device rules compare labelled facts (job, workplace, start date), shared references and duty rosters. Links put in other words need Gemini, and a mixed review makes more Gemini calls than a single picture.

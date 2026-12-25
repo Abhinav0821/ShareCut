@@ -1,7 +1,7 @@
 import type { Box, Region } from './model.ts'
 
-/** Finds photo-like areas (avatars, maps, thumbnails) that OCR cannot read and therefore cannot vouch for. */
-export function findPictures(image: HTMLCanvasElement, regions: Region[]): Region[] {
+/** Finds photo-like areas (avatars, maps, thumbnails) that OCR cannot read and therefore cannot vouch for. With an `area`, only inside it. */
+export function findPictures(image: HTMLCanvasElement, regions: Region[], area?: Box): Region[] {
   const T = Math.max(12, Math.round(image.width / 50))
   const cols = Math.floor(image.width / T), rows = Math.floor(image.height / T)
   if (cols < 2 || rows < 2) return []
@@ -9,6 +9,7 @@ export function findPictures(image: HTMLCanvasElement, regions: Region[]): Regio
   const busy = new Uint8Array(cols * rows)
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const box = { x: c * T, y: r * T, w: T, h: T }
+    if (area && (box.x < area.x || box.y < area.y || box.x + T > area.x + area.w || box.y + T > area.y + area.h)) continue
     if (regions.some((g) => overlaps(box, g.box))) continue
     const colours = new Set<number>()
     for (let y = 0; y < T; y += 2) for (let x = 0; x < T; x += 2) {

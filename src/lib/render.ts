@@ -1,6 +1,9 @@
+import { detect } from './detect.ts'
 import type { Kind } from '../../shared/types.ts'
 import type { Segment, Region } from './model.ts'
-import { readImage } from './ocr.ts'
+import { readLike } from './screen.ts'
+
+const PLAIN = '#8d8794'
 
 export const pad = (r: Region) => {
   const p = r.kind === 'picture' || r.kind === 'manual' ? 0 : Math.max(2, r.box.h * 0.22)
@@ -23,27 +26,46 @@ export function renderShared(image: HTMLCanvasElement, regions: Region[], hidden
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, out.width, out.height)
     for (const r of regions) {
-      if (hidden.has(r.id) || r.kind === 'manual') continue
+      if (hidden.has(r.id) || r.kind === 'manual' || r.around) continue
       const { x, y, w, h } = r.box
       ctx.drawImage(image, x, y, w, h, x, y, w, h)
     }
   } else {
     ctx.drawImage(image, 0, 0)
+    for (const r of regions) if (r.around && hidden.has(r.id)) paintBackground(ctx, image, r)
   }
   for (const r of regions) {
-    if (!hidden.has(r.id)) continue
+    if (!hidden.has(r.id) || r.around) continue
     const b = onlyVisible ? r.box : pad(r)
     ctx.fillRect(Math.floor(b.x), Math.floor(b.y), Math.ceil(b.w) + 1, Math.ceil(b.h) + 1)
   }
   return out
 }
 
+/** Replaces the artwork behind a chat with one plain colour. The messages stay as they are. */
+export function paintBackground(ctx: CanvasRenderingContext2D, image: HTMLCanvasElement, { box, around = [] }: Region) {
+  ctx.save()
+  ctx.fillStyle = PLAIN
+  ctx.fillRect(box.x, box.y, box.w, box.h)
+  for (const b of around) {
+    const x = Math.max(0, Math.floor(b.x)), y = Math.max(0, Math.floor(b.y))
+    const w = Math.min(image.width - x, Math.ceil(b.w)), h = Math.min(image.height - y, Math.ceil(b.h))
+    if (w > 0 && h > 0) ctx.drawImage(image, x, y, w, h, x, y, w, h)
+  }
+  ctx.restore()
+}
+
 export const toBlob = (c: HTMLCanvasElement) =>
   new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('This browser could not create the image.'))), 'image/png'))
 
+const digitsOf = (s: string) => s.replace(/[^\d.]/g, '')
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
-export interface ExportCheck { leaked: Region[]; lost: Region[] }
+export interface ExportCheck {
+  leaked: Region[]; lost: Region[]
+  /** Private details that only this second reading noticed. */
+  missed: Region[]
+}
 
 /** Identifying kinds worth hunting for a second copy of. "Total" appearing twice is not a leak. */
 const TELLING: ReadonlySet<Kind> = new Set<Kind>(['name', 'phone', 'email', 'address', 'place', 'order', 'tracking', 'card', 'account', 'secret', 'username', 'link', 'ip'])
@@ -65,7 +87,9 @@ export function compareExport(
   }).map((w) => w.text).join(' ')
   const matches = (r: Region) => {
     const value = at(r)
-    if (r.kind === 'amount' || r.kind === 'date' || r.kind === 'time') {
+    // The reader has no rupee sign, so an amount is compared by its digits. The sign itself was never painted over.
+    if (r.kind === 'amount') return digitsOf(value) === digitsOf(r.text) && !!digitsOf(value)
+    if (r.kind === 'date' || r.kind === 'time') {
       const clean = (s: string) => s.toLowerCase().replace(/\s/g, '')
       return clean(value) === clean(r.text)
     }
@@ -78,9 +102,21 @@ export function compareExport(
     return !!value && value === norm(at(r, before.flatMap((s) => s.words)))
   }
   return {
+    missed: missedIn(after, regions, hidden),
     leaked: allRegions.filter((r) => hidden.has(r.id) && TELLING.has(r.kind) && norm(r.text).length >= 4 && legible.some((t) => t.includes(norm(r.text)))),
     lost: regions.filter((r) => evidence.includes(r.id) && (hidden.has(r.id) || !(matches(r) || unchanged(r)))),
   }
+}
+
+/** Looks at the finished copy with fresh eyes: contact details that are readable there and that no region accounts for. */
+function missedIn(after: Segment[], regions: Region[], hidden: ReadonlySet<string>): Region[] {
+  const over = (a: Region['box'], b: Region['box']) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+  const covers = regions.filter((r) => hidden.has(r.id) && !r.around).map(pad)
+  // Whatever seems to be written on or against a cover is only the edge of that cover.
+  const clear = after.map((s) => ({ ...s, words: s.words.filter((w) => w.conf > 60 && !covers.some((c) => over(c, w.box))) })).filter((s) => s.words.length)
+  return detect(clear).filter((r) => ['name', 'phone', 'email', 'address', 'card', 'account', 'secret'].includes(r.kind) && norm(r.text).length >= 4 &&
+    // Shown on purpose, or already known to be something of that sort.
+    !regions.some((o) => !hidden.has(o.id) && !o.around && over(o.box, r.box) && (o.kind !== 'text' || norm(o.text) === norm(r.text))))
 }
 
 const readings = new WeakMap<HTMLCanvasElement, { key: string; after: Segment[] }>()
@@ -90,7 +126,7 @@ export async function readCopy(image: HTMLCanvasElement, regions: Region[], hidd
   const known = readings.get(image)
   if (known?.key === key) return known.after
   const copy = renderShared(image, regions, hidden, onlyVisible)
-  const after = await readImage(copy)
+  const after = await readLike(image, copy)
   copy.width = copy.height = 0
   readings.set(image, { key, after })
   return after

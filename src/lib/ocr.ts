@@ -23,6 +23,14 @@ function worker(): Promise<Worker> {
   return ready
 }
 
+/** One reading at a time, because the page settings belong to the shared worker. */
+let turn: Promise<unknown> = Promise.resolve()
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const next = turn.then(work)
+  turn = next.catch(() => {})
+  return next
+}
+
 export const warmUp = () => void worker().catch(() => {})
 
 /** Groups loose words into visual rows, then splits a row wherever there is a wide gap. */
@@ -51,8 +59,6 @@ export function layout(words: Word[]): Segment[] {
 }
 
 export async function readImage(image: HTMLCanvasElement, progress: (p: number) => void = () => {}): Promise<Segment[]> {
-  const w = await worker()
-  onProgress = progress
   // Tesseract wants roughly 30px capitals; small screenshots are enlarged for reading only.
   const scale = image.width < 1100 ? Math.min(3, 1300 / image.width) : 1
   let source = image
@@ -62,7 +68,11 @@ export async function readImage(image: HTMLCanvasElement, progress: (p: number) 
     source.height = Math.round(image.height * scale)
     source.getContext('2d')!.drawImage(image, 0, 0, source.width, source.height)
   }
-  const { data } = await w.recognize(source, {}, { blocks: true, text: false })
+  const { data } = await inTurn(async () => {
+    const w = await worker()
+    onProgress = progress
+    return w.recognize(source, {}, { blocks: true, text: false })
+  })
   const words = (data.blocks ?? []).flatMap((b) => b.paragraphs).flatMap((p) => p.lines).flatMap((l) => l.words)
     .filter((x) => x.text.trim() && /[\p{L}\p{N}#@$€£₹•*]/u.test(x.text))
     .map((x): Word => ({
@@ -71,3 +81,16 @@ export async function readImage(image: HTMLCanvasElement, progress: (p: number) 
     }))
   return layout(words)
 }
+
+/** Reads one short line by itself, which works for text that is too small or too short to be found on a whole page. */
+export const readLine = (line: HTMLCanvasElement, only = '') => inTurn(async () => {
+  const w = await worker()
+  onProgress = () => {}
+  try {
+    await w.setParameters({ tessedit_pageseg_mode: '7' as never, tessedit_char_whitelist: only })
+    const { data } = await w.recognize(line)
+    return { text: data.text.trim(), conf: data.confidence }
+  } finally {
+    await w.setParameters({ tessedit_pageseg_mode: '11' as never, tessedit_char_whitelist: '' })
+  }
+})

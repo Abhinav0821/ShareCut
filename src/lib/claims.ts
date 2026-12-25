@@ -1,5 +1,5 @@
 import type { Audience, Draft, DraftItem, Verdict } from '../../shared/types.ts'
-import type { Region } from './model.ts'
+import { UNSURE_CURRENCY, type Region } from './model.ts'
 import { fileOf, sourceOf } from './together.ts'
 import { clockValue, dayOf, sameDay, sameClock } from './when.ts'
 
@@ -46,7 +46,7 @@ function doubleCharge(d: Draft): Verdict {
   if (pair && pair.length >= 2) {
     const labels = seen(d).filter((i) => pair.some((p) => p.row === i.row) && i.kind === 'text' && CHARGE.test(i.text!))
     return withReference(d, {
-      satisfied: true, say: `Two matching payment entries of ${pair[0]!.text} are visible.`,
+      satisfied: true, say: stop(`Two matching payment entries are visible: ${asMoney(pair[0]!.text!)}`),
       reliedOn: ids([...pair, ...labels]), needs: [],
     })
   }
@@ -68,12 +68,41 @@ function errorShown(d: Draft): Verdict {
   return { satisfied: false, say: 'I can’t see what went wrong.', reliedOn: [], needs: gone.map((i) => ({ id: i.id, why: 'it is the error itself' })) }
 }
 
+/** An amount as people write it. If its currency sign could not be read, that is said and never guessed. */
+export function asMoney(text: string): string {
+  const unsure = text.includes(UNSURE_CURRENCY), plain = text.replace(UNSURE_CURRENCY, '').trim()
+  const grouped = plain.replace(/(?<![\d.,])\d{4,}(?=\.\d{1,2}(?!\d)|(?![\d.,]))/, (n) => Number(n).toLocaleString(plain.includes('₹') ? 'en-IN' : 'en-US'))
+  return grouped + (unsure ? ' · Check currency' : '')
+}
+
+const stop = (say: string) => (say.endsWith('currency') ? say : say + '.')
+
+const NOT_DONE = /\b(?:unpaid|not paid|to be paid|pending|failed|declined|due|refund(?:ed)?|reversed)\b/i
+/** What was paid says more than what was asked for, and that says more than one part of a bill. */
+function costRank(row: string): number {
+  if (/\b(?:(?:item|sub|items|basket|cart|goods)[\s-]*total|subtotal|tax(?:es)?|gst|vat|fees?|charges?|discount|coupon|saved|savings|tip|refund(?:ed)?)\b/i.test(row) && !/\b(?:grand total|total paid|amount paid)\b/i.test(row)) return 4
+  if (/\b(?:paid|payment (?:received|successful|completed?|made))\b/i.test(row) && !NOT_DONE.test(row)) return 0
+  if (/\b(?:grand|bill|order|final|overall)\s+total\b|\btotal (?:amount|bill|cost|price|due|payable|to pay)\b|\bamount (?:due|payable)\b|\bto pay\b/i.test(row)) return 1
+  return /total|owe|each|split|share/i.test(row) ? 2 : 3
+}
+
 function costSplit(d: Draft): Verdict {
-  const amounts = seen(d).filter((i) => i.kind === 'amount')
-  const total = amounts.find((i) => /total|owe|each|split|share/i.test(rowText(d, i.row))) ?? amounts[0]
-  if (total) {
-    const row = seen(d).filter((i) => i.row === total.row)
-    return { satisfied: true, say: `The amount is clear: ${total.text}.`, reliedOn: ids(row), needs: [] }
+  const amounts = d.items.filter((i) => i.kind === 'amount').map((i) => ({ i, rank: costRank(rowText(d, i.row)) })).sort((a, b) => a.rank - b.rank)
+  // Several different payments are parts of one cost, so then the total says more.
+  if (amounts.some((a) => a.rank === 1 || a.rank === 2) && new Set(amounts.filter((a) => !a.rank).map((a) => amountKey(a.i.text ?? ''))).size > 1) for (const a of amounts) if (!a.rank) a.rank = 3
+  amounts.sort((a, b) => a.rank - b.rank)
+  const best = amounts[0]
+  const chosen = amounts.find(({ i }) => i.text !== null && d.evidence?.includes(i.id))
+  const visible = amounts.filter(({ i }) => i.text !== null)
+  // An item's price must not stand in for a total that is there but covered.
+  if (best && best.rank < 3 && best.i.text === null && !chosen) return {
+    satisfied: false, say: best.rank ? 'The total is covered.' : 'The amount paid is covered.', reliedOn: [], needs: [{ id: best.i.id, why: best.rank ? 'it may be the total' : 'it is what was paid' }],
+  }
+  const pick = chosen ?? visible[0]
+  if (pick) {
+    const { i: total, rank } = pick, row = seen(d).filter((i) => i.row === total.row), money = asMoney(total.text!)
+    const say = `${rank === 0 ? 'The amount paid is' : rank < 3 ? 'The amount is clear:' : 'I can see this amount:'} ${money}`
+    return { satisfied: true, say: stop(say), reliedOn: ids(row), needs: [] }
   }
   return { satisfied: false, say: 'I can’t see how much it came to.', reliedOn: [], needs: covered(d, 'amount').map((i) => ({ id: i.id, why: 'it may be the total' })) }
 }
@@ -196,7 +225,7 @@ function paid(d: Draft): Verdict {
   })
   if (rows.length > 1) return { satisfied: false, say: `I can see ${rows.length} payments. Choose Keep this visible and tap the one you mean.`, reliedOn: [], needs: [] }
   const row = seen(d).filter((i) => i.row === rows[0])
-  return withOwner(d, { satisfied: true, say: `I can read the payment of ${entries[0]!.text}.`, reliedOn: ids(row.filter((i) => ['text', 'amount', 'date'].includes(i.kind))), needs: [] }, entries.slice(0, 1))
+  return withOwner(d, { satisfied: true, say: stop(`I can read the payment of ${asMoney(entries[0]!.text!)}`), reliedOn: ids(row.filter((i) => ['text', 'amount', 'date'].includes(i.kind))), needs: [] }, entries.slice(0, 1))
 }
 
 function whatWasSaid(): Verdict {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { KIND_LABEL, type Box, type Region } from '../lib/model.ts'
-import { pad } from '../lib/render.ts'
+import { pad, paintBackground } from '../lib/render.ts'
 
 export function Sheet({ image, regions, hidden, proof, clues, drawing, selecting, keepOnly, readOnly, ghosts = [], onGhost, onToggle, onDraw }: {
   /** Places where the file holds words that the page does not show. */
@@ -15,12 +15,15 @@ export function Sheet({ image, regions, hidden, proof, clues, drawing, selecting
   const frame = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<{ x: number; y: number; box: Box }>()
 
+  const plain = keepOnly ? undefined : regions.find((r) => r.around && hidden.has(r.id))
   useEffect(() => {
     const c = canvas.current!
     c.width = image.width
     c.height = image.height
-    c.getContext('2d')!.drawImage(image, 0, 0)
-  }, [image])
+    const ctx = c.getContext('2d')!
+    ctx.drawImage(image, 0, 0)
+    if (plain) paintBackground(ctx, image, plain)
+  }, [image, plain])
 
   const place = (b: Box): CSSProperties => ({
     left: `${(b.x / image.width) * 100}%`, top: `${(b.y / image.height) * 100}%`,
@@ -49,7 +52,7 @@ export function Sheet({ image, regions, hidden, proof, clues, drawing, selecting
         onPointerUp={() => { if (drag && drag.box.w > 6 && drag.box.h > 6) onDraw(drag.box); setDrag(undefined) }}
         onPointerCancel={() => setDrag(undefined)}>
         <canvas ref={canvas} role="img" aria-label="Your screenshot" />
-        {regions.map((r) => {
+        {regions.filter((r) => !r.around).map((r) => {
           const covered = hidden.has(r.id)
           return (
             <button key={r.id} type="button" disabled={drawing || readOnly || (selecting && ['manual', 'picture'].includes(r.kind))}

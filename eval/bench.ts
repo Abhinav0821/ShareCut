@@ -1,10 +1,9 @@
-import { detect } from '../src/lib/detect.ts'
 import { deviceEngine, geminiEngine } from '../src/lib/engine.ts'
 import { firstPass, type Box, type Region, type Segment } from '../src/lib/model.ts'
 import { negotiate } from '../src/lib/negotiate.ts'
 import { readImage } from '../src/lib/ocr.ts'
-import { findPictures } from '../src/lib/pictures.ts'
 import { pad } from '../src/lib/render.ts'
+import { screenRegions } from '../src/lib/screen.ts'
 import { cases, type Truth } from './cases.ts'
 
 /** What a category-based redactor does: match well-known formats, cover them, ignore everything else. */
@@ -39,8 +38,7 @@ async function run(part: number, of: number, gemini: boolean, limit: number) {
   const out = []
   for (const c of cases().slice(0, limit).filter((_, i) => i % of === part)) {
     const segments = await readImage(c.image)
-    const words = detect(segments)
-    const regions = [...words, ...findPictures(c.image, words)]
+    const regions = await screenRegions(c.image, segments)
     const first = firstPass(regions, c.audience)
     const final = await negotiate({ regions, audience: c.audience, claim: c.claim, engine: gemini ? geminiEngine : deviceEngine })
     const score = (covers: Box[]) => c.truth.filter((t) => t.role !== 'plain').map((t) => ({ text: t.text, role: t.role, covered: coverage(t, covers) }))

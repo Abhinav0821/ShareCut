@@ -2,10 +2,17 @@ import type { Audience, Draft, Kind } from '../../shared/types.ts'
 import { hasRawIdentifier } from '../../shared/patterns.ts'
 
 export interface Box { x: number; y: number; w: number; h: number }
-export interface Word { text: string; conf: number; box: Box }
+/** Something the device could not settle by itself, so the user is asked to look. */
+export type Doubt = 'contact' | 'currency' | 'amount' | 'message'
+export interface Word { text: string; conf: number; box: Box; doubt?: Doubt }
 /** Words that sit together on one visual row. */
 export interface Segment { row: number; words: Word[]; box: Box }
-export interface Region { image?: number; id: string; kind: Kind; text: string; row: number; box: Box }
+export interface Region {
+  image?: number; id: string; kind: Kind; text: string; row: number; box: Box
+  doubt?: Doubt
+  /** Only for the artwork behind a chat: the messages and pictures it goes around. It is never covered by itself. */
+  around?: Box[]
+}
 
 export const union = (boxes: Box[]): Box => {
   const x = Math.min(...boxes.map((b) => b.x))
@@ -24,6 +31,9 @@ export const KIND_LABEL: Record<Kind, string> = {
   error: 'Error', text: 'Text', unclear: 'Unreadable', picture: 'Picture', manual: 'Your cover',
 }
 
+/** Follows an amount whose currency sign could not be read. The reviewers must not guess it. */
+export const UNSURE_CURRENCY = '(currency unclear)'
+
 /** Never uncovered without the user saying so, whatever a referee asks for. */
 export const GUARDED: ReadonlySet<Kind> = new Set<Kind>([
   'card', 'secret', 'phone', 'email', 'address', 'account', 'name', 'balance', 'unclear', 'picture', 'manual',
@@ -40,8 +50,7 @@ const COVER: Record<Audience, Kind[]> = {
 /** First pass: decided entirely on the device, before any referee sees a thing. */
 export function firstPass(regions: Region[], audience: Audience): Set<string> {
   const cover = new Set<Kind>([...GUARDED, ...COVER[audience]])
-  if (audience === 'friends') cover.delete('name')
-  return new Set(regions.filter((r) => cover.has(r.kind)).map((r) => r.id))
+  return new Set(regions.filter((r) => cover.has(r.kind) && !r.around).map((r) => r.id))
 }
 
 /**
@@ -51,10 +60,11 @@ export function firstPass(regions: Region[], audience: Audience): Set<string> {
 export function toDraft(regions: Region[], hidden: ReadonlySet<string>, audience: Audience, claim: string, evidence?: ReadonlySet<string>, pdf = false, files?: number[]): Draft {
   return {
     audience, claim, ...(pdf && { pdf }), ...(files && { files }), ...(evidence?.size ? { evidence: [...evidence] } : {}),
-    items: regions.filter((r) => r.kind !== 'manual').map((r) => ({
+    items: regions.filter((r) => r.kind !== 'manual' && !r.around).map((r) => ({
       ...(r.image ? { image: r.image } : {}), id: r.id, row: r.row, kind: r.kind,
       text: hidden.has(r.id) ? null
         : hasRawIdentifier(r.text) ? `(${KIND_LABEL[r.kind].toLowerCase()} visible)`
+        : r.doubt === 'currency' ? `${r.text} ${UNSURE_CURRENCY}`
         : r.text.slice(0, 600),
     })),
   }

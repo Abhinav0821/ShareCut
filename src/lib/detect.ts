@@ -6,6 +6,9 @@ const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*'
 const STREET = '(?:street|st|road|rd|lane|ln|avenue|ave|drive|dr|boulevard|blvd|court|ct|crescent|way|terrace|close|nagar|marg|colony|sector)'
 const MONEY = /(?:[$€£¥₹]|(?:rs|inr|usd|eur|gbp)\.?)\s?-?\d[\d,]*(?:\.\d{1,2})?|(?<![\d.])-?\d[\d,]*\.\d{2}(?![\d.])/i
 
+/** A number with some digits already hidden, such as 987654XXXX, 98•••••210 or +91 98*** ***10. The rest still narrows it down. */
+const MASKED_PHONE = /(?<![\w#$€£¥₹.-])(?:\+\d{1,3}[ -]?)?(?:\d[ -]?){1,7}[xX*•·●]{2,}(?:[ -]?[xX*•·●\d])*(?![\w])|(?<![\w#])[xX*•·●]{2,}(?:[ -]?[xX*•·●]+)*[ -]?\d{1,3}(?![\w])/
+
 /** Ordered: the first pattern to claim a stretch of text wins. */
 const PATTERNS: [Kind, RegExp][] = [
   ['secret', SECRET],
@@ -18,6 +21,8 @@ const PATTERNS: [Kind, RegExp][] = [
   ['link', /\bhttps?:\/\/\S+|\bwww\.\S+/i],
   ['username', /(?<!\S)@[a-z][\w.]{2,}/i],
   ['ip', /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/],
+  ['card', /\b\d{4}[ -]?(?:[xX*•·●.]{2,4}[ -]?){2}\d{4}\b/],
+  ['phone', MASKED_PHONE],
   ['card', /(?:(?:visa|mastercard|amex|rupay|debit|credit|card)\s+)?(?:ending(?:\s+in)?\s+|[•*xX.·+«»]{2,}[\s•*xX.·+«»]*)\d{4}\b/i],
   ['account', /\b\d(?:[ -]?\d){12,18}\b/],
   ['tracking', /\b(?:1Z[0-9A-Z]{10,}|[A-Z]{2}\d{9}[A-Z]{2})\b/],
@@ -84,7 +89,7 @@ function spansIn(words: Word[]): Span[] {
       const digits = m[0].replace(/\D/g, '')
       let k = kind
       if (kind === 'account' && luhn(digits)) k = 'card'
-      if (kind === 'phone' && digits.length < 8) continue
+      if (re === MASKED_PHONE ? m[0].replace(/[ +-]/g, '').length < 8 : kind === 'phone' && digits.length < 8) continue
       const [from, to] = wordSpan(words, m.index, m.index + m[0].length)
       if (from >= 0 && free(from, to)) taken.push({ kind: k, from, to })
     }
@@ -111,7 +116,9 @@ function spansIn(words: Word[]): Span[] {
 export function detect(segments: Segment[]): Region[] {
   const out: Region[] = []
   const add = (kind: Kind, words: Word[], row: number) => {
-    if (words.length) out.push({ id: `r${out.length}`, kind, text: textOf(words), row, box: union(words.map((w) => w.box)) })
+    if (!words.length) return
+    const doubt = kind === 'amount' ? words.find((w) => w.doubt)?.doubt : undefined
+    out.push({ id: `r${out.length}`, kind, text: textOf(words), row, box: union(words.map((w) => w.box)), ...(doubt && { doubt }) })
   }
   let addressRows = 0
   let lastRow = -1
@@ -166,7 +173,24 @@ export function detect(segments: Segment[]): Region[] {
     }
     add(rest, words.slice(at), row)
   }
-  return out
+  return nameContacts(out)
+}
+
+const PERSON = /^\p{Lu}[\p{L}'’.-]*(?:\s\p{Lu}[\p{L}'’.-]*){0,3}$/u
+const NO_PERSON = /\b(?:support|care|help|desk|call|contact|phone|mobile|number|customer|service|order|details?|office|store|shop|branch|restaurant|payment|delivery|account|chat|message|emergency|toll|free|hotline|inc|ltd|llc|co|company|limited|total|date|time|address|method|info|information)\b/i
+
+/** Contact details are usually a name with a number or an email address under it or next to it. No list of names is needed for that. */
+export function nameContacts(regions: Region[]): Region[] {
+  const alone = (r: Region) => !regions.some((o) => o !== r && o.row === r.row && Math.abs(o.box.x - (r.box.x + r.box.w)) < r.box.h * 1.5 && o.box.x > r.box.x)
+  const names = new Set<Region>()
+  for (const way of regions.filter((r) => r.kind === 'phone' || r.kind === 'email')) {
+    const above = regions.filter((r) => r.row !== way.row && Math.abs(r.box.x - way.box.x) < way.box.h * 1.5 && r.box.y < way.box.y && way.box.y - (r.box.y + r.box.h) < way.box.h * 2)
+      .sort((a, b) => b.box.y - a.box.y)[0]
+    const beside = regions.find((r) => r.row === way.row && r.box.x < way.box.x && !regions.some((o) => o.row === way.row && o.box.x > r.box.x && o.box.x < way.box.x))
+    for (const [r, words] of [[above, 1], [beside, 2]] as const)
+      if (r && ['text', 'unclear', 'place'].includes(r.kind) && PERSON.test(r.text) && !NO_PERSON.test(r.text) && r.text.split(' ').length >= words && (r === beside || alone(r))) names.add(r)
+  }
+  return names.size ? regions.map((r) => (names.has(r) ? { ...r, kind: 'name' as const } : r)) : regions
 }
 
 /**
