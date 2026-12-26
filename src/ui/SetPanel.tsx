@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Icon } from './Icon.tsx'
 import { isChat } from '../lib/fileset.ts'
 
 /** Adds more files, or a chat that was copied, to what is open. */
-export function AddFiles({ busy, reading, full, onFiles }: { busy: boolean; reading: boolean; full: boolean; onFiles: (files: Blob[]) => void }) {
+export function AddFiles({ busy, reading, full, onFiles, onRemove }: { busy: boolean; reading: boolean; full: boolean; onFiles: (files: Blob[]) => void; /** Takes the second screenshot of a pair away again. */ onRemove?: () => void }) {
   const input = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const [chat, setChat] = useState('')
+  const [open, setOpen] = useState(false)
+  const menu = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: Event) => { if (e instanceof KeyboardEvent ? e.key === 'Escape' : !menu.current?.contains(e.target as Node)) setOpen(false) }
+    addEventListener('pointerdown', away); addEventListener('keydown', away)
+    return () => { removeEventListener('pointerdown', away); removeEventListener('keydown', away) }
+  }, [open])
   const submit = (e: FormEvent) => {
     e.preventDefault()
     dialog.current?.close()
@@ -14,8 +23,16 @@ export function AddFiles({ busy, reading, full, onFiles }: { busy: boolean; read
   }
   return (
     <>
-      <button disabled={busy || full} onClick={() => input.current?.click()}>{reading ? 'Reading…' : full ? '10 pages open, the most I can check' : '+ Add a file'}</button>
-      {!full && !reading && <button disabled={busy} onClick={() => dialog.current?.showModal()}>+ Paste a chat</button>}
+      <div ref={menu} className="adding">
+        <button disabled={busy} aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="add" />{reading ? 'Reading…' : 'Add'}</button>
+        {open && <div onClick={() => setOpen(false)}>
+          {full ? <p>10 pages open, the most I can check.</p> : <>
+            <button onClick={() => input.current?.click()}>Add a file</button>
+            <button onClick={() => dialog.current?.showModal()}>Paste a chat</button>
+          </>}
+          {onRemove && <button onClick={onRemove}>Remove second screenshot</button>}
+        </div>}
+      </div>
       <input ref={input} type="file" accept="image/*,application/pdf,.pdf,text/plain,.txt" multiple hidden aria-label="Add files to this review"
         onChange={(e) => { const files = [...(e.target.files ?? [])]; if (files.length) onFiles(files); e.target.value = '' }} />
       <dialog ref={dialog} aria-labelledby="add-chat">

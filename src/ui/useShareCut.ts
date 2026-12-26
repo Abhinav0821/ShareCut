@@ -71,7 +71,7 @@ async function readForSet(file: Blob, room: number, people: number, progress: (n
   }
   const image = await loadImage(file, SET_PIXELS)
   const one = await readShot(image, progress)
-  if (one.document) throw new Error('Open identity documents separately in ID & Documents.')
+  if (one.document) throw new Error('Open identity documents on their own, with Cover an ID on the home page.')
   return { file: { kind: 'picture', count: 1 }, images: [image], regions: [one.regions] }
 }
 
@@ -168,7 +168,7 @@ export function useShareCut() {
       if (images.length > 1) {
         const second = await readShot(images[1]!, (n) => setProgress((1 + n) / 2))
         if (ticket !== loading.current) return
-        if (first.document || second.document) throw new Error('Open identity documents separately in ID & Documents.')
+        if (first.document || second.document) throw new Error('Open identity documents on their own, with Cover an ID on the home page.')
         first.images.push(second.images[0]!)
         first.regions = joinRegions(first.regions, second.regions)
       }
@@ -253,7 +253,7 @@ export function useShareCut() {
       const image = await loadImage(file)
       const second = await readShot(image, setProgress)
       if (ticket !== loading.current) return
-      if (second.document) throw new Error('Open identity documents separately in ID & Documents.')
+      if (second.document) throw new Error('Open identity documents on their own, with Cover an ID on the home page.')
       const regions = joinRegions(shot.regions, second.regions)
       const added = regions.filter((r) => r.image === 2)
       const hidden = new Set([...edit.hidden, ...(edit.keepOnly ? added.map((r) => r.id) : firstPass(added, audience))])

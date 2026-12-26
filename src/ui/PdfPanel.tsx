@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { MAX_PAGES } from '../lib/pdf/open.ts'
 import { coverage, pageRange, summary, type PdfReport } from '../lib/pdf/report.ts'
 import { midway } from '../lib/fileset.ts'
@@ -59,8 +59,7 @@ export function PdfFindings({ report, name = 'This file', open, onOpen, onClose 
 }
 
 /** Pages of the file, with a way to leave some of them out. */
-export function PageStrip({ pages, current, marked, busy, onGo, onToggle, children }: {
-  children: ReactNode
+export function PageStrip({ pages, current, marked, busy, onGo, onToggle }: {
   pages: { number: number; name: string; short: string; out: boolean; skipped: boolean }[]; current: number
   /** Pages with something that needs a look. */
   marked: ReadonlySet<number>; busy: boolean; onGo: (n: number) => void; onToggle: (n: number) => void
@@ -78,7 +77,6 @@ export function PageStrip({ pages, current, marked, busy, onGo, onToggle, childr
         <button key={p.number} aria-pressed={p.number === current} className={`${p.skipped ? 'skipped' : ''} ${marked.has(p.number) && !p.skipped ? 'marked' : ''}`}
           aria-label={`${p.name}${p.skipped ? ', left out' : ''}${marked.has(p.number) && !p.skipped ? ', has something to review' : ''}`} onClick={() => onGo(p.number)}>{p.short}</button>
       ))}</div>}
-      {children}
       {pages.length > 1 && <button className="leave" disabled={busy || (page.skipped && !page.out)} onClick={() => onToggle(current)}>
         {page.out ? `Put ${midway(page.name)} back` : page.skipped ? 'Nothing selected here' : `Leave out ${midway(page.name)}`}</button>}
     </nav>

@@ -19,6 +19,7 @@ import { fileLabel, fileNumbers, isChat, saveName, startOf } from '../lib/filese
 import { AddFiles, SaveFiles, type Ready } from './SetPanel.tsx'
 import { sameWallpaper } from '../lib/wallpaper.ts'
 import { takeShared } from '../lib/shared.ts'
+import { Icon } from './Icon.tsx'
 import { TextEditor } from './TextEditor.tsx'
 import { OWN_WORDS, useShareCut } from './useShareCut.ts'
 
@@ -44,7 +45,6 @@ export function App() {
   const [why, setWhy] = useState<string>()
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof s.evaluate>>>()
   const [selecting, setSelecting] = useState(false)
-  const [tools, setTools] = useState(false)
   const pdf = shot?.pdf
   const files = shot?.files
   /** Shown one page at a time: a PDF, or a mixed set. */
@@ -114,11 +114,11 @@ export function App() {
     setCurrent(grown ? old.images.length + 1 : 1); setInside(undefined); setSaving(false); setReady(undefined); setFine(NONE)
     before.current = shot
   }, [shot])
-  useEffect(() => { setDrawing(false); setSelecting(false); setTools(false); setNote(''); setView(undefined); setFocus(undefined) }, [shot, s.claim, s.audience, s.useGemini])
+  useEffect(() => { setDrawing(false); setSelecting(false); setNote(''); setView(undefined); setFocus(undefined) }, [shot, s.claim, s.audience, s.useGemini])
   useEffect(() => { setNote(''); setFocus(undefined); setPreview(undefined); setWhy(undefined); setLink(undefined); setDoubt(undefined) }, [s.edit])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setDrawing(false); setSelecting(false); setTools(false) }
+      if (e.key === 'Escape') { setDrawing(false); setSelecting(false) }
       if (s.asking || s.reading || document.querySelector('dialog[open]')) return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'z' && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); s.stepBack() }
     }
@@ -155,7 +155,7 @@ export function App() {
 
   if (text !== undefined) return <>{header}<TextEditor initial={text} /></>
 
-  if (!shot) return <>{header}<Landing onText={setText} onPair={s.openPair} onFiles={openFiles} onFile={(f, isDocument) => void openFile(f, isDocument)} onSample={s.openSample} busy={s.reading} progress={s.progress} stage={s.stage}
+  if (!shot) return <>{header}<Landing onText={setText} onFiles={openFiles} onFile={(f, isDocument) => void openFile(f, isDocument)} onSample={s.openSample} busy={s.reading} progress={s.progress} stage={s.stage}
     prompt={s.question && <PdfPrompt key={s.question.ask} question={s.question} onCancel={s.close} onAnswer={(a) => void s.openPdfFile(s.question!.file, s.question!.isDocument, a)} />} error={s.error} />{veil}</>
 
   if (shot.document) return <>{header}<DocumentEditor shot={shot} />{veil}</>
@@ -302,17 +302,22 @@ export function App() {
   const behind = s.edit.keepOnly || s.audience !== 'public' ? [] : s.pages.filter((p) => !p.skipped).flatMap((p) => p.regions.filter((r) => r.look && !s.covered.has(r.id)))
   const alike = behind.filter((r) => behind.some((o) => o !== r && sameWallpaper(r.look!, o.look!))).map((r) => r.id)
   const hideAlike = () => { setView(undefined); s.setWallpaper(alike, true) }
-  const selection = (
-    <div className="selection-tools">
-      <button aria-pressed={selecting} disabled={s.asking || s.reading} onClick={() => {
-        setView(undefined); setDrawing(false); setSelecting(!selecting)
-      }}>{selecting ? "Done selecting" : "Keep this visible"}</button>
-      {(s.edit.keepOnly || s.edited) && <button disabled={s.asking || s.reading} onClick={() => {
-        setSelecting(false); setView(undefined)
-        s.resetSelection()
-      }}>Reset selection</button>}
-      {wallpapers.length > 0 && !s.edit.keepOnly && !selecting && <button aria-pressed={plain} disabled={s.asking || s.reading} onClick={() => { setView(undefined); s.setWallpaper(wallpapers, !plain) }}>{plain ? 'Show wallpaper' : 'Hide wallpaper'}</button>}
+  const locked = s.asking || s.reading
+  const toolset = (
+    <div className="tools" role="toolbar" aria-label="Edit">
+      <button aria-pressed={selecting} disabled={locked} onClick={() => { setView(undefined); setDrawing(false); setSelecting(!selecting) }}><Icon name="keep" /><span>{selecting ? 'Done selecting' : 'Keep this visible'}</span></button>
+      <button aria-pressed={drawing} disabled={locked} onClick={() => { setView(undefined); setSelecting(false); setDrawing(!drawing) }}><Icon name="draw" /><span>Draw a cover</span></button>
+      {wallpapers.length > 0 && !s.edit.keepOnly && !selecting && <button aria-pressed={plain} disabled={locked} onClick={() => { setView(undefined); s.setWallpaper(wallpapers, !plain) }}><Icon name="wallpaper" /><span>{plain ? 'Show wallpaper' : 'Hide wallpaper'}</span></button>}
+      <button disabled={!s.canUndo || locked} onClick={s.stepBack}><Icon name="undo" /><span>Undo</span></button>
+      {(s.edit.keepOnly || s.edited) && <button disabled={locked} onClick={() => { setSelecting(false); setView(undefined); s.resetSelection() }}><Icon name="reset" /><span>Reset selection</span></button>}
     </div>
+  )
+  const views = s.rounds.length > 0 && (
+    <nav className="views" aria-label="Compare versions">
+      <button aria-pressed={view === -1} onClick={() => { setSelecting(false); setView(-1) }}>Original</button>
+      {s.rounds.slice(0, -1).map((_, i) => <button key={i} aria-pressed={view === i} onClick={() => { setSelecting(false); setView(i) }}>{i === 0 ? 'First pass' : `Round ${i + 1}`}</button>)}
+      <button aria-pressed={view === undefined} onClick={() => { setSelecting(false); setView(undefined) }}>{s.edited ? 'Your edit' : 'Safe copy'}</button>
+    </nav>
   )
 
   return (
@@ -356,10 +361,12 @@ export function App() {
         </section>
 
         <section className="middle" aria-label={files ? 'Your files' : pdf ? 'Your PDF' : paired ? 'Both screenshots' : 'Your screenshot'}>
-          <div className="pair-controls">
-            {paired && <button disabled={s.asking || s.reading} onClick={s.removeSecond}>Remove second screenshot</button>}
-            <AddFiles busy={s.asking || s.reading} reading={s.reading} full={shot.images.length >= MAX_PAGES} onFiles={addFiles} />
+          <div className="topline">
+            {views}
+            <AddFiles busy={locked} reading={s.reading} full={shot.images.length >= MAX_PAGES} onFiles={addFiles} onRemove={paired ? s.removeSecond : undefined} />
           </div>
+          <div className="body">
+          {toolset}
           {described.map((p) => <PdfFindings key={p.file} report={p.info.report} name={files ? `The ${fileLabel(files, p.file)}`.replace(/^The (PDF \d)/, '$1') : undefined} open={inside === p.file} onOpen={() => setInside(p.file)} onClose={() => setInside(undefined)} />)}
           {(links.length > 0 || alike.length > 0) && !s.asking && !s.reading && !selecting && view === undefined && <div className="link-alert">
             <strong>Connected clues</strong>
@@ -368,19 +375,9 @@ export function App() {
               {finding.claim} <b>Review link</b>
             </button>)}
           </div>}
-          {s.rounds.length > 0 && (
-            <nav className="tabs" aria-label="Steps">
-              <button aria-pressed={view === -1} onClick={() => { setSelecting(false); setView(-1) }}>Original</button>
-              {s.rounds.slice(0, -1).map((_, i) => (
-                <button key={i} aria-pressed={view === i} onClick={() => { setSelecting(false); setView(i) }}>{i === 0 ? 'First pass' : `Round ${i + 1}`}</button>
-              ))}
-              <button aria-pressed={view === undefined} onClick={() => { setSelecting(false); setView(undefined) }}>{s.edited ? 'Your edit' : 'Final'}</button>
-            </nav>
-          )}
-          {!paged && selection}
           {paged && <PageStrip pages={s.pages} current={current} busy={s.asking || s.reading} onGo={setCurrent} onToggle={s.togglePage}
-            marked={new Set([...(pdf ? pdf.report.leaks.flatMap((l) => l.image ?? []) : leaky), ...findings.flatMap((f) => f.clues.map((id) => byId.get(id)).filter((r) => r !== undefined).map(sourceOf))])}>{selection}</PageStrip>}
-          <div className={paired ? 'pair-pages' : 'single-page'}>
+            marked={new Set([...(pdf ? pdf.report.leaks.flatMap((l) => l.image ?? []) : leaky), ...findings.flatMap((f) => f.clues.map((id) => byId.get(id)).filter((r) => r !== undefined).map(sourceOf))])}></PageStrip>}
+          <div className={paired ? 'stage pair-pages' : 'stage'}>
             {s.pages.filter((p) => !paged || p.number === current).map((page) => <div key={page.number} className={page.out ? 'page out' : 'page'}>
               {paired && <h3>{page.name}</h3>}
               <Sheet keepOnly={!!s.edit.keepOnly && !selecting && view === undefined} selecting={selecting && view === undefined}
@@ -392,7 +389,26 @@ export function App() {
                 onDraw={(box) => { s.drawCover(box, page.number); setDrawing(false) }} />
             </div>)}
           </div>
-          <p className="caption">{selecting ? 'Select lines on the original. Only your selection goes into the copy.' : drawing ? 'Drag across anything you want to cover.' : view !== undefined ? 'You’re looking at an earlier step.' : files ? 'Tap words to cover them in every file. Tap a cover to see why.' : pdf ? 'Tap words to cover them on every page. Tap a cover to see why.' : 'Tap words to cover them. Tap a cover to see why.'}</p>
+          </div>
+          <div className="finish">
+            <p className="caption">{selecting ? 'Select lines on the original. Only your selection goes into the copy.' : drawing ? 'Drag across anything you want to cover.' : view !== undefined ? 'You’re looking at an earlier step.' : files ? 'Tap words to cover them in every file. Tap a cover to see why.' : pdf ? 'Tap words to cover them on every page. Tap a cover to see why.' : 'Tap words to cover them. Tap a cover to see why.'}</p>
+            <div className="status">
+              <p role="status" className={s.error || s.check === 'failed' || check?.leaked.length || check?.lost.length || omitted ? 'warn' : ''}>{s.error || note || checkLine}</p>
+              {askAbout}
+              {links.length > 0 && !s.asking && !s.reading && <button className="risk" onClick={() => setLink(links[0])}>Connected clues · Review</button>}
+              {!links.length && alike.length > 0 && !s.asking && !s.reading && <button className="risk" onClick={hideAlike}>Same wallpaper · Hide</button>}
+              {!links.length && (visibleRisk || selectedConflict) && !s.asking && <button className="risk" onClick={() => {
+                setView(undefined)
+                turnTo(selectedConflict?.id ?? review?.clues[0])
+                document.querySelector(selectedConflict ? '.recipient' : '.stranger')?.scrollIntoView({ block: 'nearest' })
+              }}>{KIND_LABEL[(selectedConflict ?? visibleRisk)!.kind]} still visible · Review</button>}
+            </div>
+            <div className="exports">
+              {!paged && <button onClick={() => exportPicture(save)} disabled={locked}><Icon name="save" /><span>{paired ? 'Save both' : 'Save'}</span></button>}
+              {canShare && !files && <button className="sharebtn" onClick={() => exportPicture(share)} disabled={locked}><Icon name="share" /><span>Share</span></button>}
+              <button className="primary" onClick={() => exportPicture(files ? buildSet : pdf ? save : copy)} disabled={locked || saving}>{files ? 'Get files' : pdf ? 'Save PDF' : paired ? 'Copy both' : 'Copy picture'}</button>
+            </div>
+          </div>
         </section>
 
         <section className="side stranger" aria-label="Stranger">
@@ -420,45 +436,23 @@ export function App() {
               </>
             )}
             {shown && view === undefined && !s.asking && leaky.length > 0 && <p className="aside">{files ? 'Your original PDF tells me more. Send the copies instead.' : 'Your original file tells me more. Send the copy instead.'}</p>}
+            {round && round.moves.length > 0 && (
+              <div className="moves"><h3>What changed next</h3>
+                <ul>{round.moves.map((m) => <li key={m.id}>{m.action === 'cover' ? 'Covered' : 'Uncovered'} <b>{byId.get(m.id)?.text}</b></li>)}</ul>
+              </div>
+            )}
           </div>
-          {round && round.moves.length > 0 && (
-            <div className="moves"><h3>What changed next</h3>
-              <ul>{round.moves.map((m) => <li key={m.id}>{m.action === 'cover' ? 'Covered' : 'Uncovered'} <b>{byId.get(m.id)?.text}</b></li>)}</ul>
-            </div>
-          )}
-          <fieldset className="engine">
-            <legend>Who’s checking</legend>
-            <label><input type="radio" disabled={s.reading || s.asking} name="engine" checked={!s.useGemini} onChange={() => s.setUseGemini(false)} /><span>Rules on this device</span></label>
-            <label><input type="radio" name="engine" checked={s.useGemini} disabled={!s.gemini || s.reading || s.asking} onChange={() => s.setUseGemini(true)} /><span>Gemini</span></label>
-            <p>{s.useGemini ? 'Sharper guesses. Gemini gets the words you leave visible, never the ' + (files ? 'files' : pdf ? 'file' : 'picture') + '.' : s.gemini ? 'Nothing leaves this device. Gemini can spot subtler clues.' : 'Nothing leaves this device. Gemini isn’t set up on this server.'}</p>
-            {s.useGemini && <button className="ask" disabled={s.reading || s.asking || !s.claim || s.tooMany} onClick={() => consent.current?.showModal()}>{s.asking ? 'Checking…' : s.answers ? 'Ask again' : 'Ask Gemini'}</button>}
-            {s.useGemini && s.tooMany && <p>That’s too much text for one check. Leave out pages you don’t need to share.</p>}
-          </fieldset>
         </section>
 
-        <footer className="bar">
-          <div className="status">
-            <p role="status" className={s.error || s.check === 'failed' || check?.leaked.length || check?.lost.length || omitted ? 'warn' : ''}>{s.error || note || checkLine}</p>
-            {askAbout}
-            {links.length > 0 && !s.asking && !s.reading && <button className="risk" onClick={() => setLink(links[0])}>Connected clues · Review</button>}
-            {!links.length && alike.length > 0 && !s.asking && !s.reading && <button className="risk" onClick={hideAlike}>Same wallpaper · Hide</button>}
-            {!links.length && (visibleRisk || selectedConflict) && !s.asking && <button className="risk" onClick={() => {
-              setView(undefined)
-              turnTo(selectedConflict?.id ?? review?.clues[0])
-              document.querySelector(selectedConflict ? '.recipient' : '.stranger')?.scrollIntoView({ block: 'start' })
-            }}>{KIND_LABEL[(selectedConflict ?? visibleRisk)!.kind]} still visible · Review</button>}
-          </div>
-          <div>
-            <button className="more" aria-expanded={tools} onClick={() => setTools(!tools)}>Tools</button>
-            <div className={tools ? 'actions open' : 'actions'} onClick={() => setTools(false)}>
-              <button onClick={s.stepBack} disabled={!s.canUndo || s.asking || s.reading}>Undo</button>
-              <button aria-pressed={drawing} disabled={s.asking || s.reading} onClick={() => { setView(undefined); setSelecting(false); setDrawing(!drawing) }}>Draw<span className="long"> a cover</span></button>
-              {!paged && <button onClick={() => exportPicture(save)} disabled={s.asking || s.reading}>{paired ? "Save both" : "Save"}</button>}
-              {canShare && !files && <button className="sharebtn" onClick={() => exportPicture(share)} disabled={s.asking || s.reading}>Share</button>}
-            </div>
-            <button className="primary" onClick={() => exportPicture(files ? buildSet : pdf ? save : copy)} disabled={s.asking || s.reading || saving}>{files ? 'Get files' : pdf ? 'Save PDF' : paired ? "Copy both" : "Copy picture"}</button>
-          </div>
-        </footer>
+        <fieldset className="engine">
+          <legend>Who’s checking</legend>
+          <label><input type="radio" disabled={s.reading || s.asking} name="engine" checked={!s.useGemini} onChange={() => s.setUseGemini(false)} /><span>Rules on this device</span></label>
+          <label><input type="radio" name="engine" checked={s.useGemini} disabled={!s.gemini || s.reading || s.asking} onChange={() => s.setUseGemini(true)} /><span>Gemini</span></label>
+          <p>{s.useGemini ? 'Sharper guesses. Gemini gets the words you leave visible, never the ' + (files ? 'files' : pdf ? 'file' : 'picture') + '.' : s.gemini ? 'Nothing leaves this device. Gemini can spot subtler clues.' : 'Nothing leaves this device. Gemini isn’t set up on this server.'}</p>
+          {s.useGemini && <button className="ask" disabled={s.reading || s.asking || !s.claim || s.tooMany} onClick={() => consent.current?.showModal()}>{s.asking ? 'Checking…' : s.answers ? 'Ask again' : 'Ask Gemini'}</button>}
+          {s.useGemini && s.tooMany && <p>That’s too much text for one check. Leave out pages you don’t need to share.</p>}
+        </fieldset>
+
       </main>
 
       {ready && <SaveFiles files={ready} left={(files?.length ?? 0) - ready.length} onClose={() => setReady(undefined)} />}

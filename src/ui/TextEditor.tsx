@@ -6,6 +6,7 @@ import { MAX_CHARS, MAX_MESSAGES, parse, type Message } from '../lib/text/parse.
 import { askGemini, type TextReview } from '../lib/text/remote.ts'
 import { NEW_PLAN, TEXT_CLAIMS, build, deviceRecipient, deviceStranger, finalText, findingKey, openChanges, toTextDraft, typed, worth, type Plan } from '../lib/text/review.ts'
 import { TEXT_SAMPLE } from '../lib/text/sample.ts'
+import { Icon } from './Icon.tsx'
 import { Recipient, Stranger, type Mood } from './Faces.tsx'
 import { Replacements } from './Replacements.tsx'
 import { TextRow } from './TextRow.tsx'
@@ -70,7 +71,6 @@ function Editor({ messages }: { messages: Message[] }) {
   const [picked, setPicked] = useState('')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
-  const [tools, setTools] = useState(false)
   const [gemini, setGemini] = useState(false)
   const [useGemini, setUseGemini] = useState(false)
   const [asking, setAsking] = useState(false)
@@ -241,11 +241,15 @@ function Editor({ messages }: { messages: Message[] }) {
         </section>
 
         <section className="middle" aria-label="Conversation">
-          <nav className="tabs" aria-label="Views">
-            <button aria-pressed={tab === 'messages'} onClick={() => setTab('messages')}>Side by side</button>
-            <button aria-pressed={tab === 'names'} onClick={() => { setFocusEntity(undefined); setTab('names') }}>Replaced ({view.hidden.size})</button>
-            <button aria-pressed={tab === 'final'} onClick={() => setTab('final')}>Final text</button>
-          </nav>
+          <div className="topline">
+            <nav className="views" aria-label="Views">
+              <button aria-pressed={tab === 'messages'} onClick={() => setTab('messages')}>Side by side</button>
+              <button aria-pressed={tab === 'names'} onClick={() => { setFocusEntity(undefined); setTab('names') }}>Replaced ({view.hidden.size})</button>
+              <button aria-pressed={tab === 'final'} onClick={() => setTab('final')}>Final text</button>
+            </nav>
+            <div className="adding"><button onClick={stepBack} disabled={!undo.length || editing !== undefined}><Icon name="undo" />Undo</button></div>
+          </div>
+          <div className="body">
           {tab === 'messages' && <div className="talk">
             <div className="talk-head" aria-hidden="true"><span>Original</span><span>Your copy</span></div>
             <ul>
@@ -272,9 +276,18 @@ function Editor({ messages }: { messages: Message[] }) {
           </div>}
           {tab === 'names' && <Replacements view={view} plan={plan} messages={fixed} maybe={maybe} focus={focusEntity} onChange={change} onHide={hide} />}
           {tab === 'final' && <pre className="final" tabIndex={0} aria-label="Final text">{empty ? 'Every message is left out.' : output}</pre>}
+          </div>
+          <div className="finish">
           <div className="caption">
             {picked ? <button className="pick" onPointerDown={(e) => e.preventDefault()} onClick={() => hide(picked)}>Replace “{picked.length > 32 ? `${picked.slice(0, 30)}…` : picked}” everywhere</button>
               : tab === 'messages' ? 'Select any words in the original to replace them everywhere.' : tab === 'names' ? 'The same person gets the same name all the way through.' : 'This is exactly what gets copied.'}
+          </div>
+            <div className="status"><p role="status" className={error || flagged.length || exposed.length ? 'warn' : ''}>{error || note || status}</p></div>
+            <div className="exports">
+              <button onClick={() => send(save)} disabled={empty}><Icon name="save" /><span>Save</span></button>
+              {typeof navigator.share === 'function' && <button onClick={() => send(share)} disabled={empty}><Icon name="share" /><span>Share</span></button>}
+              <button className="primary" onClick={() => send(copy)} disabled={empty}>Copy text</button>
+            </div>
           </div>
         </section>
 
@@ -302,32 +315,19 @@ function Editor({ messages }: { messages: Message[] }) {
               {findings.length > 6 && <p className="aside">And {findings.length - 6} more.</p>}
             </>}
           </div>
-          <fieldset className="engine">
-            <legend>Who’s checking</legend>
-            <label><input type="radio" name="text-engine" checked={!useGemini} disabled={asking} onChange={() => setUseGemini(false)} /><span>Rules on this device</span></label>
-            <label><input type="radio" name="text-engine" checked={useGemini} disabled={!gemini || asking} onChange={() => setUseGemini(true)} /><span>Gemini</span></label>
-            <p>{useGemini ? 'Finds subtler clues and suggests safer wording. Gemini gets the copy with names replaced, after you review it.' : gemini ? 'Nothing leaves this device. Gemini can spot subtler clues.' : 'Nothing leaves this device. Gemini isn’t set up on this server.'}</p>
-            {useGemini && <button className="ask" disabled={asking || !claim || empty || editing !== undefined} onClick={() => {
-              if (approved.current === key) void ask(draft)
-              else consent.current?.showModal()
-            }}>{asking ? 'Checking…' : review ? 'Ask again' : 'Ask Gemini'}</button>}
-          </fieldset>
         </section>
 
-        <footer className="bar">
-          <div className="status">
-            <p role="status" className={error || flagged.length || exposed.length ? 'warn' : ''}>{error || note || status}</p>
-          </div>
-          <div>
-            <button className="more" aria-expanded={tools} onClick={() => setTools(!tools)}>Tools</button>
-            <div className={tools ? 'actions open' : 'actions'} onClick={() => setTools(false)}>
-              <button onClick={stepBack} disabled={!undo.length || editing !== undefined}>Undo</button>
-              <button onClick={() => send(save)} disabled={empty}>Save</button>
-              {typeof navigator.share === 'function' && <button onClick={() => send(share)} disabled={empty}>Share</button>}
-            </div>
-            <button className="primary" onClick={() => send(copy)} disabled={empty}>Copy text</button>
-          </div>
-        </footer>
+        <fieldset className="engine">
+          <legend>Who’s checking</legend>
+          <label><input type="radio" name="text-engine" checked={!useGemini} disabled={asking} onChange={() => setUseGemini(false)} /><span>Rules on this device</span></label>
+          <label><input type="radio" name="text-engine" checked={useGemini} disabled={!gemini || asking} onChange={() => setUseGemini(true)} /><span>Gemini</span></label>
+          <p>{useGemini ? 'Finds subtler clues and suggests safer wording. Gemini gets the copy with names replaced, after you review it.' : gemini ? 'Nothing leaves this device. Gemini can spot subtler clues.' : 'Nothing leaves this device. Gemini isn’t set up on this server.'}</p>
+          {useGemini && <button className="ask" disabled={asking || !claim || empty || editing !== undefined} onClick={() => {
+            if (approved.current === key) void ask(draft)
+            else consent.current?.showModal()
+          }}>{asking ? 'Checking…' : review ? 'Ask again' : 'Ask Gemini'}</button>}
+        </fieldset>
+
       </main>
 
       <dialog ref={before} aria-labelledby="before-title">

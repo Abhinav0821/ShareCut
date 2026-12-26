@@ -10,13 +10,13 @@ Each of these two screenshots looks safe. Together they show who wrote the post.
 
 Paste a screenshot, say who it is for and what it should show, and get a copy that still makes your point without giving you away.
 
-**Keep this visible** lets you pick the lines to share in a chat, email, post, schedule or error report. Tap a cover to see the reason and preview the effect of restoring it locally. For an ID or document image, choose **ID & Documents** on the home screen.
+**Keep this visible** lets you pick the lines to share in a chat, email, post, schedule or error report. Tap a cover to see the reason and preview the effect of restoring it locally. For an ID or document image, choose **Cover an ID** on the home page..
 
 In document mode, the browser reads text, checks for QR codes and barcodes, and builds a new PNG from only the selected text. No original pixels are copied. The Aadhaar, PAN and passport presets recognize common fields, with a generic option for other documents. Long numbers are only offered as their last four digits, with a warning if an Aadhaar check digit does not fit. Review the selected text against the original before saving. This is a sharing copy, not a credential or a substitute for official verification.
 
 ## ShareCut Together
 
-Choose **ShareCut Together** to open two screenshots, or use **Add a file** in the editor. **Try a pair** demonstrates a club announcement and a volunteer roster. A lone opening shift and the same time can connect a speaker to a roster entry even after their phone number is covered.
+**Choose files** opens two screenshots as a pair, or use **Add a file** in the editor. The **Two pictures** example demonstrates a club announcement and a volunteer roster. A lone opening shift and the same time can connect a speaker to a roster entry even after their phone number is covered.
 
 Both screenshots use one audience and one claim. **Review link** shows the relevant parts side by side. Preview a proposed cover, apply it or leave the images as they are. ShareCut tests possible covers against the visible clues and protects evidence cited by the Recipient. Undo restores the previous edit. For a link the device rules do not know, open [trip-chat.png](docs/demo/trip-chat.png) and [hotel-pickups.png](docs/demo/hotel-pickups.png). The rules find nothing. Gemini usually works out the sender's room number, and one cover breaks the link.
 
@@ -26,7 +26,7 @@ The local rules check matching solo shifts, repeated references, several unusual
 
 ## ShareCut Text
 
-Choose **ShareCut Text**, or paste a conversation on the home page, to share a chat as text. **Try a chat** opens a sample. It reads WhatsApp, Slack, Teams and Discord copies, `.txt` exports and plain `Name: message` lines.
+Choose **Paste a chat**, or paste a conversation anywhere on the home page, to share a chat as text. The **A chat** example opens a sample. It reads WhatsApp, Slack, Teams and Discord copies, `.txt` exports and plain `Name: message` lines.
 
 - **People stay distinct.** "Maya Rao", "Maya" and "Maya's" all become the same Person A. If two people are called Maya, the copy says "Person A or Person B" and does not guess. You can rename anyone, for example to "Tenant".
 - **Details become general.** Phone numbers, emails, codes, references, addresses, schools, workplaces and ages turn into labels such as [phone] or [school]. Amounts, dates and times in messages stay, because the point may depend on them. Words that might be names are listed for you to decide.
@@ -38,7 +38,7 @@ Everything above runs on the device. Gemini is optional. ShareCut replaces recog
 
 ## ShareCut PDF
 
-Choose **ShareCut PDF**, or drop a PDF on the home page. **Try a PDF** opens a payslip that was "redacted" by drawing a black box; the same file is in [docs/sample-payslip.pdf](docs/sample-payslip.pdf).
+Open a PDF with **Choose files**, or drop it on the home page. The **A PDF** example opens a payslip that was "redacted" by drawing a black box; the same file is in [docs/sample-payslip.pdf](docs/sample-payslip.pdf).
 
 **First it checks the file.** What a PDF contains and what it shows can differ. ShareCut draws each page with and without its text. A word whose removal changes nothing on the page is hidden, and ShareCut shows it to you:
 
@@ -56,11 +56,11 @@ A password is used once, on the device. Long files are checked ten pages at a ti
 
 ## ShareCut Mix
 
-What gives you away is often split between files of different kinds. Choose **ShareCut Mix**, drop several files at once, or use **Add a file** and **Paste a chat** in a review that is already open. Pictures, PDFs and chats are then checked as one set, up to ten pages in total.
+What gives you away is often split between files of different kinds. Pick several files with **Choose files**, drop several files at once, or use **Add a file** and **Paste a chat** in a review that is already open. Pictures, PDFs and chats are then checked as one set, up to ten pages in total.
 
 ![A payslip and a chat with no names in them still identify the sender together](docs/mix.png)
 
-**Try a mix** opens three things for one anonymous post about pay: a payslip with the name covered, a team chat and a screenshot of the forum. Nothing on screen says whose payslip it is. But somebody in the chat says "I'm the only night baker at Elm Street now", and the payslip says Night baker, Elm Street. ShareCut finds that link, tests which cover breaks it, and keeps the pay readable.
+The **A mix** example opens three things for one anonymous post about pay: a payslip with the name covered, a team chat and a screenshot of the forum. Nothing on screen says whose payslip it is. But somebody in the chat says "I'm the only night baker at Elm Street now", and the payslip says Night baker, Elm Street. ShareCut finds that link, tests which cover breaks it, and keeps the pay readable.
 
 - Each PDF gets the full check for hidden text. In the sample, the covered name is still inside the file.
 - People in a chat are replaced before anything else happens. Letters continue from one chat to the next, so two different people are never both Person A.
